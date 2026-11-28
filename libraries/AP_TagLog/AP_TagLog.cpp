@@ -9,6 +9,7 @@
 
 static_assert(LOG_TGAN_MSG - LOG_TGEP_MSG == TAGLOG_TYPE_LAST - TAGLOG_TYPE_FIRST,
               "TG* log ids must follow the packet types");
+static_assert(LOG_XKAV_MSG < LOG_TGEP_MSG, "TG* log ids collide with the ids before them");
 
 void AP_TagLog::handle_logging_data(const mavlink_message_t &msg)
 {

@@ -5,9 +5,11 @@
 
 #if AP_TAGLOG_ENABLED
 
-// in packet type order: AP_TagLog derives the id from the type
+// In packet type order: AP_TagLog derives the id from the type. They start
+// above the ids Replay and AP_Logger::Write() hand out downwards from
+// REPLAY_LOG_NEW_MSG_MAX, which static ids placed there would use up.
 #define LOG_IDS_FROM_TAGLOG \
-    LOG_TGEP_MSG, \
+    LOG_TGEP_MSG = REPLAY_LOG_NEW_MSG_MAX + 1, \
     LOG_TGNT_MSG, \
     LOG_TGRS_MSG, \
     LOG_TGAM_MSG, \
