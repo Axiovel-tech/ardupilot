@@ -1,0 +1,794 @@
+{
+ "marker": 167,
+ "data_max": 249,
+ "records": [
+  {
+   "type": 1,
+   "log": "TGEP",
+   "time_us": true,
+   "format": "QQHBBBBBBIHBHiB",
+   "labels": "TimeUS,TUS,Blk,Ses,N,Out,Use,NL,Ovt,Qus,Sus,It,Res,Clk,Rst",
+   "payload_bytes": 30
+  },
+  {
+   "type": 2,
+   "log": "TGNT",
+   "time_us": true,
+   "format": "QQHBB",
+   "labels": "TimeUS,TUS,Blk,Why,N",
+   "payload_bytes": 12
+  },
+  {
+   "type": 3,
+   "log": "TGRS",
+   "time_us": true,
+   "format": "QHBBBBBBBB",
+   "labels": "TimeUS,Blk,R0,R1,R2,R3,R4,R5,R6,R7",
+   "payload_bytes": 10
+  },
+  {
+   "type": 4,
+   "log": "TGAM",
+   "time_us": false,
+   "format": "HHBBhBhBQQhhIIH",
+   "labels": "Blk,Mac,Fl,RSSI,Az,AzF,El,ElF,Tx,Rx,CfA,Cfo,RtI,RtR,Tof",
+   "payload_bytes": 42
+  },
+  {
+   "type": 5,
+   "log": "TGLN",
+   "time_us": true,
+   "format": "QBnIIII",
+   "labels": "TimeUS,L,Name,GapB,Ovl,LGp,Stl",
+   "payload_bytes": 21
+  },
+  {
+   "type": 6,
+   "log": "TGTK",
+   "time_us": true,
+   "format": "QBBNIIIIIH",
+   "labels": "TimeUS,L,T,Name,Run,Ovr,Max,Avg,Slp,Late",
+   "payload_bytes": 40
+  },
+  {
+   "type": 7,
+   "log": "TGTH",
+   "time_us": true,
+   "format": "QBNbHH",
+   "labels": "TimeUS,Id,Name,Pri,CPU,Stk",
+   "payload_bytes": 22
+  },
+  {
+   "type": 8,
+   "log": "TGRD",
+   "time_us": true,
+   "format": "QIIIIIHHBIIIIII",
+   "labels": "TimeUS,Ntf,Ep,Lost,Drp,Rej,Rst,FSt,Flt,Sol,SRj,Dfr,Mix,Stale,DRw",
+   "payload_bytes": 49
+  },
+  {
+   "type": 9,
+   "log": "TGLK",
+   "time_us": true,
+   "format": "QBIIIIIIII",
+   "labels": "TimeUS,L,RxM,TxM,Crc,Par,DSn,RxD,Ovr,Rin",
+   "payload_bytes": 33
+  },
+  {
+   "type": 10,
+   "log": "TGST",
+   "time_us": true,
+   "format": "QIBNHIIIIIIII",
+   "labels": "TimeUS,TMS,Lvl,Bld,Boot,Rsn,Frm,Byt,DEp,DNt,DEv,DMs,DTx",
+   "payload_bytes": 55
+  },
+  {
+   "type": 11,
+   "log": "TGEV",
+   "time_us": true,
+   "format": "QIBiiN",
+   "labels": "TimeUS,TMS,Ev,A,B,S",
+   "payload_bytes": 29
+  },
+  {
+   "type": 12,
+   "log": "TGMS",
+   "time_us": true,
+   "format": "QIBZ",
+   "labels": "TimeUS,TMS,Lv,Msg",
+   "payload_bytes": 69
+  },
+  {
+   "type": 13,
+   "log": "TGFD",
+   "time_us": true,
+   "format": "QIIIIH",
+   "labels": "TimeUS,Sent,EDr,LatN,LatS,LatM",
+   "payload_bytes": 18
+  },
+  {
+   "type": 14,
+   "log": "TGAN",
+   "time_us": true,
+   "format": "QBHHfff",
+   "labels": "TimeUS,R,Mac,Srv,N,E,D",
+   "payload_bytes": 17
+  }
+ ],
+ "cases": [
+  {
+   "name": "one-TGEP",
+   "what": "a frame with one TGEP packet",
+   "data": "a7011e141a99be1c0000003412030900ff0440b4000000b6030417001efbffff11",
+   "expect": {
+    "records": [
+     {
+      "log": "TGEP",
+      "fields": {
+       "TUS": 123456789012,
+       "Blk": 4660,
+       "Ses": 3,
+       "N": 9,
+       "Out": 0,
+       "Use": 255,
+       "NL": 4,
+       "Ovt": 64,
+       "Qus": 180,
+       "Sus": 950,
+       "It": 4,
+       "Res": 23,
+       "Clk": -1250,
+       "Rst": 17
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGNT",
+   "what": "a frame with one TGNT packet",
+   "data": "a7020cf44899be1c00000035120109",
+   "expect": {
+    "records": [
+     {
+      "log": "TGNT",
+      "fields": {
+       "TUS": 123456801012,
+       "Blk": 4661,
+       "Why": 1,
+       "N": 9
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGRS",
+   "what": "a frame with one TGRS packet",
+   "data": "a7030a3412969800a19e95aa9b",
+   "expect": {
+    "records": [
+     {
+      "log": "TGRS",
+      "fields": {
+       "Blk": 4660,
+       "R0": 150,
+       "R1": 152,
+       "R2": 0,
+       "R3": 161,
+       "R4": 158,
+       "R5": 149,
+       "R6": 170,
+       "R7": 155
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGAM",
+   "what": "a frame with one TGAM packet",
+   "data": "a7042a341203000ea12efb5a0002009a785634120000007698badcfe000000cafe1301cdec020000009e072a04",
+   "expect": {
+    "records": [
+     {
+      "log": "TGAM",
+      "fields": {
+       "Blk": 4660,
+       "Mac": 3,
+       "Fl": 14,
+       "RSSI": 161,
+       "Az": -1234,
+       "AzF": 90,
+       "El": 512,
+       "ElF": 0,
+       "Tx": 78187493530,
+       "Rx": 1094624909430,
+       "CfA": -310,
+       "Cfo": 275,
+       "RtI": 191693,
+       "RtR": 127795200,
+       "Tof": 1066
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGLN",
+   "what": "a frame with one TGLN packet",
+   "data": "a70515017274000050010000020000000100000000000000",
+   "expect": {
+    "records": [
+     {
+      "log": "TGLN",
+      "fields": {
+       "L": 1,
+       "Name": "rt",
+       "GapB": 336,
+       "Ovl": 2,
+       "LGp": 1,
+       "Stl": 0
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGTK",
+   "what": "a frame with one TGTK packet",
+   "data": "a7062800016d617600000000000000000000000000804f12000c000000340800008c000000030000000600",
+   "expect": {
+    "records": [
+     {
+      "log": "TGTK",
+      "fields": {
+       "L": 0,
+       "T": 1,
+       "Name": "mav",
+       "Run": 1200000,
+       "Ovr": 12,
+       "Max": 2100,
+       "Avg": 140,
+       "Slp": 3,
+       "Late": 6
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGTH",
+   "what": "a frame with one TGTH packet",
+   "data": "a70716045557425f5441534b00000000000000000157009805",
+   "expect": {
+    "records": [
+     {
+      "log": "TGTH",
+      "fields": {
+       "Id": 4,
+       "Name": "UWB_TASK",
+       "Pri": 1,
+       "CPU": 87,
+       "Stk": 1432
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGRD",
+   "what": "a frame with one TGRD packet",
+   "data": "a708319659000092590000030000000000000001000000010000000310590000780000000a000000020000000500000007000000",
+   "expect": {
+    "records": [
+     {
+      "log": "TGRD",
+      "fields": {
+       "Ntf": 22934,
+       "Ep": 22930,
+       "Lost": 3,
+       "Drp": 0,
+       "Rej": 1,
+       "Rst": 1,
+       "FSt": 0,
+       "Flt": 3,
+       "Sol": 22800,
+       "SRj": 120,
+       "Dfr": 10,
+       "Mix": 2,
+       "Stale": 5,
+       "DRw": 7
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGLK",
+   "what": "a frame with one TGLK packet",
+   "data": "a709210038c7000028230000010000000200000000000000000000000000000000000000",
+   "expect": {
+    "records": [
+     {
+      "log": "TGLK",
+      "fields": {
+       "L": 0,
+       "RxM": 51000,
+       "TxM": 9000,
+       "Crc": 1,
+       "Par": 2,
+       "DSn": 0,
+       "RxD": 0,
+       "Ovr": 0,
+       "Rin": 0
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGST",
+   "what": "a frame with one TGST packet",
+   "data": "a70a3780ee3600023638343438616563313864360000000007000100000050460000a08f3e000000000000000000000000000400000000000000",
+   "expect": {
+    "records": [
+     {
+      "log": "TGST",
+      "fields": {
+       "TMS": 3600000,
+       "Lvl": 2,
+       "Bld": "68448aec18d6",
+       "Boot": 7,
+       "Rsn": 1,
+       "Frm": 18000,
+       "Byt": 4100000,
+       "DEp": 0,
+       "DNt": 0,
+       "DEv": 0,
+       "DMs": 4,
+       "DTx": 0
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGEV",
+   "what": "a frame with one TGEV packet",
+   "data": "a70b1dfbee360001010000005001000065706f63680000000000000000000000",
+   "expect": {
+    "records": [
+     {
+      "log": "TGEV",
+      "fields": {
+       "TMS": 3600123,
+       "Ev": 1,
+       "A": 1,
+       "B": 336,
+       "S": "epoch"
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGMS",
+   "what": "a frame with one TGMS packet",
+   "data": "a70c4548f03600027577623a2073696c656e63652031303030206d732c2072657374617274696e672074686520726164696f00000000000000000000000000000000000000000000",
+   "expect": {
+    "records": [
+     {
+      "log": "TGMS",
+      "fields": {
+       "TMS": 3600456,
+       "Lv": 2,
+       "Msg": "uwb: silence 1000 ms, restarting the radio"
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGFD",
+   "what": "a frame with one TGFD packet",
+   "data": "a70d1210590000000000001059000020b200000600",
+   "expect": {
+    "records": [
+     {
+      "log": "TGFD",
+      "fields": {
+       "Sent": 22800,
+       "EDr": 0,
+       "LatN": 22800,
+       "LatS": 45600,
+       "LatM": 6
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "one-TGAN",
+   "what": "a frame with one TGAN packet",
+   "data": "a70e1103040004000000b040000010c0000040c0",
+   "expect": {
+    "records": [
+     {
+      "log": "TGAN",
+      "fields": {
+       "R": 3,
+       "Mac": 4,
+       "Srv": 4,
+       "N": 5.5,
+       "E": -2.25,
+       "D": -3.0
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "epoch-level-1",
+   "what": "what one epoch sends at level 1",
+   "data": "a7011e141a99be1c0000003412030900ff0440b4000000b6030417001efbffff11030a3412969800a19e95aa9b",
+   "expect": {
+    "records": [
+     {
+      "log": "TGEP",
+      "fields": {
+       "TUS": 123456789012,
+       "Blk": 4660,
+       "Ses": 3,
+       "N": 9,
+       "Out": 0,
+       "Use": 255,
+       "NL": 4,
+       "Ovt": 64,
+       "Qus": 180,
+       "Sus": 950,
+       "It": 4,
+       "Res": 23,
+       "Clk": -1250,
+       "Rst": 17
+      }
+     },
+     {
+      "log": "TGRS",
+      "fields": {
+       "Blk": 4660,
+       "R0": 150,
+       "R1": 152,
+       "R2": 0,
+       "R3": 161,
+       "R4": 158,
+       "R5": 149,
+       "R6": 170,
+       "R7": 155
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "full-frame",
+   "what": "five TGAM packets, the most that fit",
+   "data": "a7042a341201000ea12efb5a0002009a785634120000007698badcfe000000cafe1301cdec020000009e072a04042a341202000ea12efb5a0002009a785634120000007698badcfe000000cafe1301cdec020000009e072a04042a341203000ea12efb5a0002009a785634120000007698badcfe000000cafe1301cdec020000009e072a04042a341204000ea12efb5a0002009a785634120000007698badcfe000000cafe1301cdec020000009e072a04042a341205000ea12efb5a0002009a785634120000007698badcfe000000cafe1301cdec020000009e072a04",
+   "expect": {
+    "records": [
+     {
+      "log": "TGAM",
+      "fields": {
+       "Blk": 4660,
+       "Mac": 1,
+       "Fl": 14,
+       "RSSI": 161,
+       "Az": -1234,
+       "AzF": 90,
+       "El": 512,
+       "ElF": 0,
+       "Tx": 78187493530,
+       "Rx": 1094624909430,
+       "CfA": -310,
+       "Cfo": 275,
+       "RtI": 191693,
+       "RtR": 127795200,
+       "Tof": 1066
+      }
+     },
+     {
+      "log": "TGAM",
+      "fields": {
+       "Blk": 4660,
+       "Mac": 2,
+       "Fl": 14,
+       "RSSI": 161,
+       "Az": -1234,
+       "AzF": 90,
+       "El": 512,
+       "ElF": 0,
+       "Tx": 78187493530,
+       "Rx": 1094624909430,
+       "CfA": -310,
+       "Cfo": 275,
+       "RtI": 191693,
+       "RtR": 127795200,
+       "Tof": 1066
+      }
+     },
+     {
+      "log": "TGAM",
+      "fields": {
+       "Blk": 4660,
+       "Mac": 3,
+       "Fl": 14,
+       "RSSI": 161,
+       "Az": -1234,
+       "AzF": 90,
+       "El": 512,
+       "ElF": 0,
+       "Tx": 78187493530,
+       "Rx": 1094624909430,
+       "CfA": -310,
+       "Cfo": 275,
+       "RtI": 191693,
+       "RtR": 127795200,
+       "Tof": 1066
+      }
+     },
+     {
+      "log": "TGAM",
+      "fields": {
+       "Blk": 4660,
+       "Mac": 4,
+       "Fl": 14,
+       "RSSI": 161,
+       "Az": -1234,
+       "AzF": 90,
+       "El": 512,
+       "ElF": 0,
+       "Tx": 78187493530,
+       "Rx": 1094624909430,
+       "CfA": -310,
+       "Cfo": 275,
+       "RtI": 191693,
+       "RtR": 127795200,
+       "Tof": 1066
+      }
+     },
+     {
+      "log": "TGAM",
+      "fields": {
+       "Blk": 4660,
+       "Mac": 5,
+       "Fl": 14,
+       "RSSI": 161,
+       "Az": -1234,
+       "AzF": 90,
+       "El": 512,
+       "ElF": 0,
+       "Tx": 78187493530,
+       "Rx": 1094624909430,
+       "CfA": -310,
+       "Cfo": 275,
+       "RtI": 191693,
+       "RtR": 127795200,
+       "Tof": 1066
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "unknown-type-skipped",
+   "what": "an unknown packet type between two known ones is skipped",
+   "data": "a7020cf44899be1c00000035120109c803010203030a3412969800a19e95aa9b",
+   "expect": {
+    "records": [
+     {
+      "log": "TGNT",
+      "fields": {
+       "TUS": 123456801012,
+       "Blk": 4661,
+       "Why": 1,
+       "N": 9
+      }
+     },
+     {
+      "log": "TGRS",
+      "fields": {
+       "Blk": 4660,
+       "R0": 150,
+       "R1": 152,
+       "R2": 0,
+       "R3": 161,
+       "R4": 158,
+       "R5": 149,
+       "R6": 170,
+       "R7": 155
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 1
+   }
+  },
+  {
+   "name": "longer-packet",
+   "what": "a known type with appended fields: the known prefix is read",
+   "data": "a7020ff44899be1c00000035120109112233030a3412969800a19e95aa9b",
+   "expect": {
+    "records": [
+     {
+      "log": "TGNT",
+      "fields": {
+       "TUS": 123456801012,
+       "Blk": 4661,
+       "Why": 1,
+       "N": 9
+      }
+     },
+     {
+      "log": "TGRS",
+      "fields": {
+       "Blk": 4660,
+       "R0": 150,
+       "R1": 152,
+       "R2": 0,
+       "R3": 161,
+       "R4": 158,
+       "R5": 149,
+       "R6": 170,
+       "R7": 155
+      }
+     }
+    ],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "short-packet",
+   "what": "a known type shorter than its layout is refused, the next packet is read",
+   "data": "a702050102030405030a3412969800a19e95aa9b",
+   "expect": {
+    "records": [
+     {
+      "log": "TGRS",
+      "fields": {
+       "Blk": 4660,
+       "R0": 150,
+       "R1": 152,
+       "R2": 0,
+       "R3": 161,
+       "R4": 158,
+       "R5": 149,
+       "R6": 170,
+       "R7": 155
+      }
+     }
+    ],
+    "bad": 1,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "packet-overruns-frame",
+   "what": "a packet longer than the rest of the frame ends the frame; the one before it counts",
+   "data": "a7030a3412969800a19e95aa9b020cf44899be1c000000",
+   "expect": {
+    "records": [
+     {
+      "log": "TGRS",
+      "fields": {
+       "Blk": 4660,
+       "R0": 150,
+       "R1": 152,
+       "R2": 0,
+       "R3": 161,
+       "R4": 158,
+       "R5": 149,
+       "R6": 170,
+       "R7": 155
+      }
+     }
+    ],
+    "bad": 1,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "lone-type-byte",
+   "what": "a type byte with no length byte ends the frame",
+   "data": "a7030a3412969800a19e95aa9b02",
+   "expect": {
+    "records": [
+     {
+      "log": "TGRS",
+      "fields": {
+       "Blk": 4660,
+       "R0": 150,
+       "R1": 152,
+       "R2": 0,
+       "R3": 161,
+       "R4": 158,
+       "R5": 149,
+       "R6": 170,
+       "R7": 155
+      }
+     }
+    ],
+    "bad": 1,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "wrong-marker",
+   "what": "a frame that does not start with the marker is refused whole",
+   "data": "55030a3412969800a19e95aa9b",
+   "expect": {
+    "records": [],
+    "bad": 1,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "marker-only",
+   "what": "a frame with no packets is accepted and writes nothing",
+   "data": "a7",
+   "expect": {
+    "records": [],
+    "bad": 0,
+    "unknown": 0
+   }
+  },
+  {
+   "name": "empty",
+   "what": "a frame with no data is refused",
+   "data": "",
+   "expect": {
+    "records": [],
+    "bad": 1,
+    "unknown": 0
+   }
+  }
+ ],
+ "source": "AxioStack 9555929 (contracts/rtls-tag-fc-log-vectors/vectors.json)",
+ "fc_record": {
+  "log": "TGFC",
+  "format": "QIHII",
+  "labels": "TimeUS,Frm,Seq,Bad,Unk"
+ }
+}
