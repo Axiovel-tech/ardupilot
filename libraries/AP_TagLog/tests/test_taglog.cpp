@@ -1,9 +1,11 @@
 #include <AP_gtest.h>
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
-#include <memory>
 #include <vector>
 
 #include "../TagLog_Frame.h"
@@ -17,22 +19,34 @@ struct Decoded {
     uint8_t unknown;
 };
 
-// The frame is copied to a heap buffer of exactly its length, so that a read
-// past its end is one the address sanitizer sees.
+// The frame ends on the last byte before a page nothing may touch, so a read
+// past its end stops the test, whatever the byte there would have been.
 class Frame {
 public:
-    Frame(const uint8_t *bytes, uint16_t size) : data(new uint8_t[size]), length(size)
+    Frame(const uint8_t *bytes, uint16_t size) : page(sysconf(_SC_PAGESIZE)), length(size)
     {
+        map = static_cast<uint8_t *>(mmap(nullptr, 2 * page, PROT_READ | PROT_WRITE,
+                                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+        if (map == MAP_FAILED || mprotect(map + page, page, PROT_NONE) != 0) {
+            abort();
+        }
+        data = map + page - size;
         if (size != 0) {
-            memcpy(data.get(), bytes, size);
+            memcpy(data, bytes, size);
         }
     }
+    ~Frame()
+    {
+        munmap(map, 2 * page);
+    }
+    Frame(const Frame &) = delete;
+    Frame &operator=(const Frame &) = delete;
 
     Decoded decode() const
     {
         Decoded out {};
         taglog_frame frame;
-        if (taglog_frame_open(&frame, data.get(), length)) {
+        if (taglog_frame_open(&frame, data, length)) {
             taglog_packet packet;
             while (taglog_frame_next(&frame, &packet)) {
                 out.packets.push_back(packet);
@@ -49,11 +63,13 @@ public:
 
     bool inside(const taglog_packet &packet) const
     {
-        return packet.payload >= data.get() && packet.payload + packet.length <= data.get() + length;
+        return packet.payload >= data && packet.payload + packet.length <= data + length;
     }
 
 private:
-    std::unique_ptr<uint8_t[]> data;
+    size_t page;
+    uint8_t *map;
+    uint8_t *data;
     uint16_t length;
 };
 
