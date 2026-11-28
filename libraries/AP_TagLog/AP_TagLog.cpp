@@ -38,8 +38,9 @@ void AP_TagLog::handle_logging_data(const mavlink_message_t &msg)
     }
 }
 
-// WriteBlock, not WriteCriticalBlock: these are the records to lose when the
-// log buffer runs short
+// WriteBlock, not WriteCriticalBlock: when the log buffer runs short these are
+// dropped, as the vehicle's own non-critical records are, and the critical
+// ones keep their reserve
 void AP_TagLog::write_packet(const struct taglog_packet &packet, uint64_t time_us) const
 {
     uint8_t record[LOG_PACKET_HEADER_LEN + sizeof(time_us) + TAGLOG_DATA_MAX];
