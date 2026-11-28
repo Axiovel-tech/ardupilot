@@ -4552,10 +4552,13 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.progress("Frames addressed to another system or broadcast are not logged")
         for to in (42, 1), (0, 0), (target[0], 0):
             send(bytes.fromhex(vectors["cases"][0]["data"]), sequence + 1, to=to)
-        to_other = other.recv_match(type='LOGGING_DATA', blocking=True, timeout=5,
-                                    condition='LOGGING_DATA.target_system==42')
-        if to_other is None:
-            raise NotAchievedException("Frame for system 42 not forwarded to it")
+        while True:
+            m = other.recv_match(type='LOGGING_DATA', blocking=True, timeout=5)
+            if m is None:
+                raise NotAchievedException("Frame for system 42 not forwarded to it")
+            forwarded.append(m)
+            if m.target_system == 42:
+                break
 
         self.delay_sim_time(1.5)
         send(bytes([vectors["marker"]]), last_sequence + 1)

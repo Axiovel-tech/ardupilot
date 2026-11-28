@@ -21,9 +21,11 @@ struct Decoded {
 // past its end is one the address sanitizer sees.
 class Frame {
 public:
-    Frame(const uint8_t *bytes, uint16_t size) : data(new uint8_t[size ? size : 1]), length(size)
+    Frame(const uint8_t *bytes, uint16_t size) : data(new uint8_t[size]), length(size)
     {
-        memcpy(data.get(), bytes, size);
+        if (size != 0) {
+            memcpy(data.get(), bytes, size);
+        }
     }
 
     Decoded decode() const
