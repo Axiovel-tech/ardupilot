@@ -85,6 +85,31 @@ uint16_t comm_get_txspace(mavlink_channel_t chan);
 #include "include/mavlink/v2.0/all/mavlink.h"
 #pragma GCC diagnostic pop
 
+/*
+  the number of bytes the parser will consume before the frame it is
+  parsing ends: the rest of the payload, the checksum and any
+  signature. Outside a payload, where the frame's length is not yet
+  known or there is no frame, this is one byte.
+ */
+static inline uint16_t mavlink_frame_bytes_left(const mavlink_message_t &rxmsg, const mavlink_status_t &status)
+{
+    const uint16_t signature = (rxmsg.incompat_flags & MAVLINK_IFLAG_SIGNED) ? MAVLINK_SIGNATURE_BLOCK_LEN : 0;
+    switch (status.parse_state) {
+    case MAVLINK_PARSE_STATE_GOT_MSGID3:
+        return rxmsg.len - status.packet_idx + MAVLINK_NUM_CHECKSUM_BYTES + signature;
+    case MAVLINK_PARSE_STATE_GOT_PAYLOAD:
+        return MAVLINK_NUM_CHECKSUM_BYTES + signature;
+    case MAVLINK_PARSE_STATE_GOT_CRC1:
+    case MAVLINK_PARSE_STATE_GOT_BAD_CRC1:
+        return 1 + signature;
+    case MAVLINK_PARSE_STATE_SIGNATURE_WAIT:
+    case MAVLINK_PARSE_STATE_SIGNATURE_WAIT_BAD_CRC:
+        return status.signature_wait;
+    default:
+        return 1;
+    }
+}
+
 // lock and unlock a channel, for multi-threaded mavlink send
 void comm_send_lock(mavlink_channel_t chan, uint16_t size);
 void comm_send_unlock(mavlink_channel_t chan);
