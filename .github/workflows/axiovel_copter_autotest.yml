@@ -81,8 +81,15 @@ jobs:
             test.Copter.InitialMode \
             test.Copter.LoiterToAlt \
             test.Copter.VisionPosition \
+            test.Copter.TagLog \
             test.Copter.MAV_CMD_CONDITION_YAW \
             test.Copter.DroneShowGdmb
+
+      - name: Run the AP_TagLog unit test
+        shell: bash
+        run: |
+          ./waf --targets tests/test_taglog
+          ./build/sitl/tests/test_taglog
 
       - name: Upload SITL failure artifacts
         uses: actions/upload-artifact@v4

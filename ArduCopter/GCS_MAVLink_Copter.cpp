@@ -3,6 +3,7 @@
 #include "GCS_MAVLink_Copter.h"
 #include <AP_RPM/AP_RPM_config.h>
 #include <AP_EFI/AP_EFI_config.h>
+#include <AP_TagLog/AP_TagLog.h>
 
 MAV_TYPE GCS_Copter::frame_type() const
 {
@@ -1266,6 +1267,12 @@ void GCS_MAVLINK_Copter::handle_message(const mavlink_message_t &msg)
             // also make sure to keep the original behaviour
             GCS_MAVLINK::handle_message(msg);
         }
+        break;
+#endif
+
+#if AP_TAGLOG_ENABLED
+    case MAVLINK_MSG_ID_LOGGING_DATA:
+        AP::taglog().handle_logging_data(msg);
         break;
 #endif
 
