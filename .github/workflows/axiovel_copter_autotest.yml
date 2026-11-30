@@ -82,7 +82,8 @@ jobs:
             test.Copter.LoiterToAlt \
             test.Copter.VisionPosition \
             test.Copter.MAV_CMD_CONDITION_YAW \
-            test.Copter.DroneShowGdmb
+            test.Copter.DroneShowGdmb \
+            test.Copter.DroneShowFollowFromPad
 
       - name: Upload SITL failure artifacts
         uses: actions/upload-artifact@v4
