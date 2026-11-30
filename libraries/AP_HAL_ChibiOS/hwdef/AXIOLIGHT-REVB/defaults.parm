@@ -313,6 +313,22 @@ SHOW_LED1_CHAN,6
 SHOW_LED1_COUNT,24
 SHOW_LED1_TYPE,15
 
+# RGBW colour calibration of the OPSCO SK6812MINI/SK6805SIDE "BW" LEDs, matched
+# by eye on drone 11 (2026-12-01): the colour dies are balanced so that white,
+# yellow, magenta and cyan look right (green 0.55, blue 0.28 of red), the white
+# die carries the neutral part of each colour (its light at full drive equals
+# the colour dies at 2.724 / 1.499 / 0.578 of full drive, camera match), and
+# every colour is made as bright as the LED allows (KMAX 0)
+SHOW_LED0_WMODE,2
+SHOW_LED1_WMODE,2
+SHOW_LED_BALR,1
+SHOW_LED_BALG,0.55
+SHOW_LED_BALB,0.28
+SHOW_LED_WRED,2.724
+SHOW_LED_WGRN,1.499
+SHOW_LED_WBLU,0.578
+SHOW_LED_KMAX,0
+
 # Logging: flight logs only, small enough to download over the tag's Wi-Fi.
 # ATTITUDE_MED without ATTITUDE_FAST: attitude, rate and PID at 10 Hz.
 # Ground (disarmed) and EKF replay logging are off; turn them on only on the
