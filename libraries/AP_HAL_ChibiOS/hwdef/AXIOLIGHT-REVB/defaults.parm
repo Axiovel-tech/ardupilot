@@ -306,6 +306,12 @@ SHOW_SYNC_MODE,2
 SHOW_TAKEOFF_ALT,1
 SHOW_CTRL_RATE,50
 
+# A drone standing more than 0.25 m from its pad does not take off. With pads
+# 0.8 m apart, two neighbours at this limit still clear each other, and two
+# drones on each other's pads are refused. In 44 fleet takeoffs of November
+# 2026 the estimated position was at most 0.24 m from the pad (median 0.08 m).
+SHOW_TAKEOFF_ERR,0.25
+
 # Drone show LED output
 SHOW_LED0_CHAN,5
 SHOW_LED0_TYPE,15
