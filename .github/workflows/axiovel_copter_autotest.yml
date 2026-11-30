@@ -91,6 +91,14 @@ jobs:
           ./waf --targets tests/test_taglog
           ./build/sitl/tests/test_taglog
 
+      - name: Run the MAVLink receive unit tests
+        shell: bash
+        run: |
+          for t in test_mavlink_receive test_mavlink_frame_reads; do
+            ./waf --targets tests/$t
+            ./build/sitl/tests/$t
+          done
+
       - name: Upload SITL failure artifacts
         uses: actions/upload-artifact@v4
         if: failure()
