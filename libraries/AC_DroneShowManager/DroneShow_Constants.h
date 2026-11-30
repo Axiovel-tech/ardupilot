@@ -24,6 +24,12 @@
 // will take off to this altitude above its current position.
 #define DEFAULT_TAKEOFF_ALTITUDE_METERS 2.5f
 
+// Ascent above the start of the trajectory that counts as the trajectory having
+// left the ground, in meters. When the show is followed from the pad
+// (SHOW_FOLLOW_ALT), the vertical controller starts tracking the trajectory
+// at the moment the trajectory crosses this height.
+#define LIFTOFF_ASCENT_THRESHOLD_METERS 0.02f
+
 // Default time synchronization mode
 #define DEFAULT_SYNC_MODE TimeSyncMode_GPS
 

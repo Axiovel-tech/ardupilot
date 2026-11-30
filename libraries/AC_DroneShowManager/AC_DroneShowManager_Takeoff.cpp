@@ -46,9 +46,13 @@ float AC_DroneShowManager::get_takeoff_speed_m_sec() const {
 
 float AC_DroneShowManager::get_time_until_takeoff_sec()
 {
-    if (isnan(_projected_wall_clock_time_at_takeoff_sec)) {
+    if (
+        isnan(_projected_wall_clock_time_at_takeoff_sec) ||
+        _projected_for_following_from_pad != follows_show_from_pad()
+    ) {
+        _projected_for_following_from_pad = follows_show_from_pad();
         _projected_wall_clock_time_at_takeoff_sec = sb_screenplay_get_time_sec_for_scene_tag_and_warped_time_in_scene(
-            &_screenplay, SceneTag_MainShow, _trajectory_stats.takeoff_time_sec
+            &_screenplay, SceneTag_MainShow, get_takeoff_time_on_show_clock_sec()
         );
         
         if (isnan(_projected_wall_clock_time_at_takeoff_sec)) {

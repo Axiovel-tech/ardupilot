@@ -346,8 +346,22 @@ public:
     // Returns the landing speed in meters per second
     float get_landing_speed_m_sec() const;
 
-    // Returns the takeoff acceleration in meters per second squared
+    // Returns the time needed to spin the motors up from ground idle, in seconds
     float get_motor_spool_up_time_sec() const;
+
+    // Returns whether the drone follows the show trajectory from the pad instead
+    // of taking off to the takeoff altitude with its own climb profile first
+    bool follows_show_from_pad() const { return _params.follow_altitude_m > 0.0f; }
+
+    // Returns the height above the pad from which the drone follows the show
+    // trajectory horizontally when the show is followed from the pad, in centimeters
+    int32_t get_follow_altitude_cm() const { return _params.follow_altitude_m * 100.0f; }
+
+    // Returns the time that the drone spends on the pad between the start of
+    // the takeoff and the moment when it starts tracking the height of the show
+    // trajectory, in seconds, when the show is followed from the pad. The motors
+    // spin up in the first half and the thrust rises towards hover in the second.
+    float get_liftoff_lead_time_sec() const { return 2.0f * get_motor_spool_up_time_sec(); }
     
     // Returns the color to use in return-to-home transitions (both individual and collective)
     sb_rgb_color_t get_rth_transition_color() const;
@@ -378,6 +392,11 @@ public:
 
     // Returns the number of seconds left until show start, in seconds
     float get_time_until_start_sec() const;
+
+    // Returns the time on the show clock when the takeoff has to start, in seconds
+    float get_takeoff_time_on_show_clock_sec() const {
+        return follows_show_from_pad() ? _liftoff_time_sec : _trajectory_stats.takeoff_time_sec;
+    }
 
     // Returns the number of seconds left until the time when we should take off,
     // assuming that there will be no changes to the time axis configuration of the show
@@ -739,6 +758,11 @@ private:
         // Maximum allowed placement error before takeoff in the XY plane, in meters.
         AP_Float max_xy_placement_error_m;
 
+        // Height above the pad from which the drone follows the show trajectory
+        // horizontally, in meters. Zero means that the drone takes off to the
+        // takeoff altitude first and joins the show trajectory there.
+        AP_Float follow_altitude_m;
+
         // Maximum allowed distance between expected position and setpoint in the XY plane during show, in meters.
         AP_Float max_xy_drift_during_show_m;
 
@@ -897,7 +921,13 @@ private:
     // takeoff time, the landing time, the total duration and the takeoff location.
     // Takeoff and landing times are according to the _show clock_.
     sb_trajectory_stats_t _trajectory_stats;
-    
+
+    // Time on the show clock when the takeoff has to start if the show is
+    // followed from the pad: the moment when the trajectory leaves the ground,
+    // minus the time that the drone spends on the pad bringing its thrust up.
+    // Negative if the trajectory never leaves the ground.
+    float _liftoff_time_sec;
+
     // Projected duration of the time interval from the start of the show to the
     // takeoff, in wall clock time, according to the current screenplay of the show,
     // under the assumption that the screenplay will not change. This is used to
@@ -909,6 +939,11 @@ private:
     // NaN means that the takeoff time was not calculated yet and needs to be
     // recalculated.
     float _projected_wall_clock_time_at_takeoff_sec;
+
+    // Whether the projection above was made for a show followed from the pad.
+    // The takeoff time depends on SHOW_FOLLOW_ALT, so the projection is made
+    // again when the parameter is switched between the two kinds of takeoff.
+    bool _projected_for_following_from_pad;
 
     // Result of the drone show specific preflight checks. Updated periodically
     // from _update_preflight_check_result(). See the values from the
