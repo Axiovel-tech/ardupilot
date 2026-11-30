@@ -9,6 +9,27 @@
  * Implementation of drone show flight mode
  */
 
+// When the show is followed from the pad (SHOW_FOLLOW_ALT), the thrust is
+// brought up to this fraction of the hover throttle on the pad before the
+// vertical controller starts tracking the show trajectory. The drone stays
+// on the pad at this thrust, and the controller has little left to add.
+#define LIFTOFF_PRELOAD_FRACTION 0.9f
+
+// The tracking starts early when the drone is seen leaving the pad while the
+// thrust is still being brought up: this climb rate, or this height gained.
+#define LIFTOFF_DETECT_CLIMB_RATE_MS 0.3f
+#define LIFTOFF_DETECT_HEIGHT_M 0.1f
+
+// The tracking starts at the estimated height of the drone, which may have
+// moved away from the pad height of the show while the motors were idling.
+// The difference fades out over this time, in seconds.
+#define LIFTOFF_OFFSET_FADE_SEC 2.0f
+
+// A drone that follows the show from the pad gives up when its takeoff would
+// start later than this, in seconds, because it has no climb of its own in
+// which to catch up with the show.
+#define LIFTOFF_LATEST_START_SEC 2.0f
+
 bool AC_DroneShowManager_Copter::get_current_location(Location& loc) const
 {
     return copter.ahrs.get_location(loc);
@@ -32,7 +53,17 @@ void AC_DroneShowManager_Copter::_request_switch_to_show_mode()
 ModeDroneShow::ModeDroneShow(void) : Mode(),
     _stage(DroneShow_Off),
     _last_home_position_reset_attempt_at(0),
-    _last_stage_change_at(0)
+    _last_stage_change_at(0),
+    _following_from_pad(false),
+    _liftoff_tracking(false),
+    _liftoff_start_pos_u_m(0.0f),
+    _liftoff_pad_alt_above_home_cm(0),
+    _liftoff_offset_up_m(0.0f),
+    _liftoff_tracking_started_ms(0),
+    _liftoff_target_pos_d_m(0.0f),
+    _liftoff_target_vel_d_ms(0.0f),
+    _liftoff_target_accel_d_mss(0.0f),
+    _liftoff_last_command_ms(0)
 {
 }
 
@@ -283,7 +314,7 @@ bool ModeDroneShow::is_landing() const
 
 bool ModeDroneShow::is_taking_off() const
 {
-    return ((_stage == DroneShow_Takeoff) && !wp_nav->reached_wp_destination());
+    return ((_stage == DroneShow_Takeoff) && (_following_from_pad || !wp_nav->reached_wp_destination()));
 }
 
 // returns true if pilot's yaw input should be used to adjust vehicle's heading
@@ -308,6 +339,8 @@ void ModeDroneShow::initialization_start()
 
     // Assume normal operation: we will start performing after the takeoff
     _next_stage_after_takeoff = DroneShow_Performing;
+    _following_from_pad = false;
+    _liftoff_tracking = false;
 
     // Clear the timestamp when we last attempted to arm the drone
     _prevent_arming_until_msec = 0;
@@ -370,7 +403,9 @@ void ModeDroneShow::wait_for_start_time_run()
     AC_DroneShowManager_Copter& show_manager = copter.g2.drone_show_manager;
     float time_until_takeoff_sec = show_manager.get_time_until_takeoff_sec();
     float time_since_takeoff_sec = -time_until_takeoff_sec;
-    const float latest_takeoff_attempt_after_scheduled_takeoff_time_in_seconds = 5.0f;
+    const bool follow_from_pad = show_manager.follows_show_from_pad();
+    const float latest_takeoff_attempt_after_scheduled_takeoff_time_in_seconds =
+        follow_from_pad ? LIFTOFF_LATEST_START_SEC : 5.0f;
 
     if (show_manager.is_collective_rth_triggered()) {
         // if collective RTH was triggered, we should not continue with the
@@ -465,7 +500,11 @@ void ModeDroneShow::wait_for_start_time_run()
 
             if (time_until_takeoff_sec <= 0 && _motors_started && _home_position_set) {
                 // Time to take off!
-                takeoff_start();
+                if (follow_from_pad) {
+                    liftoff_start();
+                } else {
+                    takeoff_start();
+                }
             }
         } else {
             // No authorization; stop the motors if we have started them. Note
@@ -493,12 +532,13 @@ void ModeDroneShow::wait_for_start_time_run()
     }
 }
 
-// starts the phase where we are taking off at the start of the show
-void ModeDroneShow::takeoff_start()
+// checks what both kinds of takeoff need before they start. Moves to the error
+// stage and returns false if a check fails; otherwise returns the current
+// altitude above the EKF origin.
+bool ModeDroneShow::takeoff_preconditions_met(int32_t& current_alt)
 {
     AC_DroneShowManager_Copter& show_manager = copter.g2.drone_show_manager;
     Location current_loc(copter.current_loc);
-    int32_t current_alt, target_alt;
 
     // check whether the drone knows its own position
     if (!copter.current_loc.initialised())
@@ -508,7 +548,7 @@ void ModeDroneShow::takeoff_start()
         gcs().send_text(MAV_SEVERITY_CRITICAL, "Failed to take off, no known location");
         AP::logger().Write_Error(LogErrorSubsystem::NAVIGATION, LogErrorCode::FAILED_TO_INITIALISE);
         error_start();
-        return;
+        return false;
     }
 
     // notify the drone show manager that we are about to take off. The drone
@@ -520,7 +560,7 @@ void ModeDroneShow::takeoff_start()
         gcs().send_text(MAV_SEVERITY_CRITICAL, "Takeoff cancelled by show manager");
         AP::logger().Write_Error(LogErrorSubsystem::NAVIGATION, LogErrorCode::FAILED_TO_INITIALISE);
         error_start();
-        return;
+        return false;
     }
 
     // get current altitude above EKF origin because auto_takeoff_start() works
@@ -529,11 +569,50 @@ void ModeDroneShow::takeoff_start()
         gcs().send_text(MAV_SEVERITY_CRITICAL, "Failed to get current altitude above home");
         AP::logger().Write_Error(LogErrorSubsystem::NAVIGATION, LogErrorCode::FAILED_TO_SET_DESTINATION);
         error_start();
+        return false;
+    }
+
+    return true;
+}
+
+// holds the heading where the drone was armed during the takeoff
+void ModeDroneShow::takeoff_init_yaw()
+{
+    // make sure that the yaw target is our current heading and there are no I terms
+    // in the attitude control rate controller
+    attitude_control->reset_yaw_target_and_rate();
+    attitude_control->reset_rate_controller_I_terms();
+
+    // set yaw target to initial bearing where we were armed. Note that the yaw
+    // input of the pilot will override this in auto_takeoff.run() if an RC is
+    // connected and pilot yaw input in guided mode is allowed.
+    //
+    // Note the order of function calls here due to how AutoYaw::set_fixed_yaw()
+    // is structured as of ArduCopter 4.5. If we use absolute angles, the routine
+    // will start from the current yaw angle in the AutoYaw instance (which could
+    // be zero if it was never used) and slowly slew to the desired angle. We
+    // force the current yaw angle to be initialized by also calling
+    // set_yaw_angle_rate(), which seems to set the internal yaw angle immediately
+    auto_yaw.set_yaw_angle_and_rate_rad(cd_to_rad(get_default_yaw_cd()), 0);
+    auto_yaw.set_fixed_yaw_rad(
+        cd_to_rad(get_default_yaw_cd()),  /* [cd] -> [rad] */
+        /* turn_rate_rads = */ 0, /* direction = */ 0, /* relative_angle = */ 0
+    );
+}
+
+// starts the phase where we are taking off at the start of the show
+void ModeDroneShow::takeoff_start()
+{
+    AC_DroneShowManager_Copter& show_manager = copter.g2.drone_show_manager;
+    int32_t current_alt, target_alt;
+
+    if (!takeoff_preconditions_met(current_alt)) {
         return;
     }
 
     // now that we are past the basic checks, we can commit ourselves to entering
     // takeoff mode
+    _following_from_pad = false;
     _set_stage(DroneShow_Takeoff);
     
     // early exit if the motor output is prevented
@@ -556,26 +635,7 @@ void ModeDroneShow::takeoff_start()
 
     // part adapted from ModeAuto::takeoff_start() ends here
 
-    // make sure that the yaw target is our current heading and there are no I terms
-    // in the attitude control rate controller
-    attitude_control->reset_yaw_target_and_rate();
-    attitude_control->reset_rate_controller_I_terms();
-
-    // set yaw target to initial bearing where we were armed. Note that the yaw
-    // input of the pilot will override this in auto_takeoff.run() if an RC is
-    // connected and pilot yaw input in guided mode is allowed.
-    //
-    // Note the order of function calls here due to how AutoYaw::set_fixed_yaw()
-    // is structured as of ArduCopter 4.5. If we use absolute angles, the routine
-    // will start from the current yaw angle in the AutoYaw instance (which could
-    // be zero if it was never used) and slowly slew to the desired angle. We
-    // force the current yaw angle to be initialized by also calling
-    // set_yaw_angle_rate(), which seems to set the internal yaw angle immediately
-    auto_yaw.set_yaw_angle_and_rate_rad(cd_to_rad(get_default_yaw_cd()), 0);
-    auto_yaw.set_fixed_yaw_rad(
-        cd_to_rad(get_default_yaw_cd()),  /* [cd] -> [rad] */
-        /* turn_rate_rads = */ 0, /* direction = */ 0, /* relative_angle = */ 0
-    );
+    takeoff_init_yaw();
 
     // pretend that we were armed by the user by raising the throttle; the auto
     // takeoff routine won't work without this.
@@ -583,6 +643,219 @@ void ModeDroneShow::takeoff_start()
 
 	// also reset the landing detector state
 	copter.set_land_complete(false);
+}
+
+// starts the takeoff of a show that is followed from the pad (SHOW_FOLLOW_ALT).
+// There is no climb to the takeoff altitude: the thrust is brought up on the
+// pad, then the height of the show trajectory is tracked from the pad.
+void ModeDroneShow::liftoff_start()
+{
+    AC_DroneShowManager_Copter& show_manager = copter.g2.drone_show_manager;
+    int32_t current_alt;
+
+    if (!takeoff_preconditions_met(current_alt)) {
+        return;
+    }
+
+    _following_from_pad = true;
+    _liftoff_tracking = false;
+    _liftoff_last_command_ms = 0;
+    _next_stage_after_takeoff = DroneShow_Performing;
+    _set_stage(DroneShow_Takeoff);
+
+    // early exit if the motor output is prevented
+    if (show_manager.is_motor_output_disabled()) {
+        return;
+    }
+
+    // speed and acceleration limits of the performance (ModeGuided::pva_control_start())
+    pos_control->NE_set_max_speed_accel_m(wp_nav->get_default_speed_NE_ms(), wp_nav->get_wp_acceleration_mss());
+    pos_control->NE_set_correction_speed_accel_m(wp_nav->get_default_speed_NE_ms(), wp_nav->get_wp_acceleration_mss());
+    pos_control->D_set_max_speed_accel_m(wp_nav->get_default_speed_down_ms(), wp_nav->get_default_speed_up_ms(), wp_nav->get_accel_D_mss());
+    pos_control->D_set_correction_speed_accel_m(wp_nav->get_default_speed_down_ms(), wp_nav->get_default_speed_up_ms(), wp_nav->get_accel_D_mss());
+
+    pos_control->D_init_controller();
+    pos_control->NE_init_controller();
+
+    _liftoff_start_pos_u_m = pos_control->get_pos_estimate_U_m();
+
+    takeoff_init_yaw();
+
+    // pretend that we were armed by the user by raising the throttle. The
+    // landed state is kept until the tracking starts, as in a stock takeoff.
+    copter.set_auto_armed(true);
+}
+
+// performs the takeoff of a show that is followed from the pad. Returns false
+// if the takeoff was abandoned and the stage has changed.
+bool ModeDroneShow::liftoff_run()
+{
+    AC_DroneShowManager_Copter& show_manager = copter.g2.drone_show_manager;
+
+    // if not armed set throttle to zero and exit immediately
+    if (!motors->armed() || !copter.ap.auto_armed) {
+        make_safe_ground_handling();
+        return true;
+    }
+
+    // set motors to full range
+    motors->set_desired_spool_state(AP_Motors::DesiredSpoolState::THROTTLE_UNLIMITED);
+
+    if (!_liftoff_tracking) {
+        // On the pad: the motors spin up in the first half of the lead time
+        // and the thrust rises towards hover in the second half. The position
+        // controllers follow the drone meanwhile, as in _AutoTakeoff::run().
+        const float ramp_sec = 0.5f * show_manager.get_liftoff_lead_time_sec();
+        const float elapsed_sec = get_elapsed_time_since_last_stage_change_msec() * 0.001f;
+        const float preload = LIFTOFF_PRELOAD_FRACTION * motors->get_throttle_hover();
+        const bool spooled_up = motors->get_spool_state() == AP_Motors::SpoolState::THROTTLE_UNLIMITED;
+        float throttle = 0.0f;
+
+        if (spooled_up && elapsed_sec >= ramp_sec) {
+            throttle = is_positive(ramp_sec) ?
+                MIN(attitude_control->get_throttle_in() + preload * G_Dt / ramp_sec, preload) : preload;
+        }
+
+        attitude_control->set_throttle_out(throttle, true, 0.0f);
+        pos_control->D_init_controller();
+        pos_control->NE_relax_velocity_controller();
+        pos_control->NE_update_controller();
+        attitude_control->reset_rate_controller_I_terms();
+        attitude_control->input_thrust_vector_rate_heading_rads(pos_control->get_thrust_vector(), 0.0f);
+
+        // The drone may leave the pad before the full thrust is reached, if
+        // its hover throttle is lower than the learned value
+        const bool leaving_pad =
+            pos_control->get_vel_estimate_U_ms() >= LIFTOFF_DETECT_CLIMB_RATE_MS ||
+            pos_control->get_pos_estimate_U_m() - _liftoff_start_pos_u_m >= LIFTOFF_DETECT_HEIGHT_M;
+
+        if (spooled_up && (throttle >= preload || leaving_pad)) {
+            // The thrust is up: track the show trajectory from the next loop on
+            return liftoff_update_target();
+        }
+
+        return true;
+    }
+
+    // Tracking: the height comes from the show trajectory, refreshed at the
+    // control rate of the show. The horizontal position where the drone stands
+    // is held; the placement error is corrected once the drone is clear of the
+    // pad and the performance starts.
+    if (
+        AP_HAL::millis() - _liftoff_last_command_ms >= show_manager.get_controller_update_delta_msec() &&
+        !liftoff_update_target()
+    ) {
+        return false;
+    }
+
+    // The target moves on with its own velocity between two commands
+    pos_control->input_pos_vel_accel_D_m(
+        _liftoff_target_pos_d_m, _liftoff_target_vel_d_ms, _liftoff_target_accel_d_mss, false
+    );
+
+    Vector2f vel_ne_zero;
+    Vector2f accel_ne_zero;
+    pos_control->input_vel_accel_NE_m(vel_ne_zero, accel_ne_zero);
+
+    pos_control->NE_update_controller();
+    pos_control->D_update_controller();
+
+    attitude_control->input_thrust_vector_heading(pos_control->get_thrust_vector(), auto_yaw.get_heading());
+
+    return true;
+}
+
+// takes the vertical target of a takeoff from the pad from the show trajectory,
+// and starts the tracking at the first call. Returns false if there is no
+// trajectory to track, in which case the drone is sent to land.
+bool ModeDroneShow::liftoff_update_target()
+{
+    AC_DroneShowManager_Copter& show_manager = copter.g2.drone_show_manager;
+    AC_DroneShowManager::GuidedModeCommand command;
+    const uint32_t now = AP_HAL::millis();
+
+    if (
+        !show_manager.get_current_guided_mode_command_to_send(
+            command, get_default_yaw_cd(), /* altitude_locked_above_takeoff_altitude = */ false
+        ) || command.reached_end
+    ) {
+        gcs().send_text(MAV_SEVERITY_CRITICAL, "No show trajectory at takeoff, landing");
+        landing_start();
+        return false;
+    }
+
+    // The show manager produces NEU centimetres
+    if (!_liftoff_tracking) {
+        Location loc;
+        int32_t alt_above_home_cm = 0;
+
+        if (
+            !show_manager.get_current_location(loc) ||
+            !loc.get_alt_cm(Location::AltFrame::ABOVE_HOME, alt_above_home_cm)
+        ) {
+            alt_above_home_cm = 0;
+        }
+
+        // The pad is at home, unless the height estimate has risen above home
+        // while the motors were idling
+        _liftoff_pad_alt_above_home_cm = MAX(alt_above_home_cm, 0);
+        _liftoff_offset_up_m = pos_control->get_pos_estimate_U_m() - command.pos.z * 0.01f;
+        _liftoff_tracking_started_ms = now;
+        _liftoff_tracking = true;
+        copter.set_land_complete(false);
+    }
+
+    float offset_rate_up_ms;
+    const float offset_up_m = liftoff_offset_up_m(offset_rate_up_ms);
+
+    _liftoff_target_pos_d_m = -(command.pos.z * 0.01f + offset_up_m);
+    _liftoff_target_vel_d_ms = -(command.vel.z * 0.01f + offset_rate_up_ms);
+    _liftoff_target_accel_d_mss = -command.acc.z * 0.01f;
+    _liftoff_last_command_ms = now;
+
+    show_manager.notify_guided_mode_command_sent(command);
+
+    return true;
+}
+
+// returns the height above the show trajectory that the drone is asked to fly
+// at after a takeoff from the pad, in meters, and the rate at which that height
+// changes. It starts as the difference between the height estimate and the
+// trajectory when the tracking started, and fades to zero.
+float ModeDroneShow::liftoff_offset_up_m(float& rate_up_ms) const
+{
+    rate_up_ms = 0.0f;
+
+    if (!_following_from_pad || !_liftoff_tracking) {
+        return 0.0f;
+    }
+
+    const float elapsed_sec = (AP_HAL::millis() - _liftoff_tracking_started_ms) * 0.001f;
+    if (elapsed_sec >= LIFTOFF_OFFSET_FADE_SEC) {
+        return 0.0f;
+    }
+
+    rate_up_ms = -_liftoff_offset_up_m / LIFTOFF_OFFSET_FADE_SEC;
+    return _liftoff_offset_up_m * (1.0f - elapsed_sec / LIFTOFF_OFFSET_FADE_SEC);
+}
+
+// returns whether a drone that follows the show from the pad is clear of the
+// pad, so that it can start following the show trajectory horizontally as well
+bool ModeDroneShow::liftoff_completed() const
+{
+    Location loc;
+    int32_t alt_above_home_cm;
+    AC_DroneShowManager* show_manager = &copter.g2.drone_show_manager;
+
+    if (
+        !_liftoff_tracking ||
+        !show_manager->get_current_location(loc) ||
+        !loc.get_alt_cm(Location::AltFrame::ABOVE_HOME, alt_above_home_cm)
+    ) {
+        return false;
+    }
+
+    return alt_above_home_cm - _liftoff_pad_alt_above_home_cm >= show_manager->get_follow_altitude_cm();
 }
 
 // performs the takeoff stage
@@ -603,7 +876,12 @@ void ModeDroneShow::takeoff_run()
         // possible
         completed = true;
     } else {
-        auto_takeoff.run();
+        if (!_following_from_pad) {
+            auto_takeoff.run();
+        } else if (!liftoff_run()) {
+            // the takeoff was abandoned and the stage has changed
+            return;
+        }
     
         if (!motors->armed()) {
             // if the motors are not armed any more, something is wrong so move to the
@@ -650,7 +928,11 @@ void ModeDroneShow::takeoff_run()
 bool ModeDroneShow::takeoff_completed() const
 {
     if (_stage == DroneShow_Takeoff) {
-        if (_next_stage_after_takeoff == DroneShow_Performing) {
+        if (_following_from_pad) {
+            /* The height of the show trajectory is tracked already; the next
+             * step follows it horizontally as well */
+            return liftoff_completed();
+        } else if (_next_stage_after_takeoff == DroneShow_Performing) {
             /* Next step will start following the show trajectory. We can safely
              * enter that stage if we have climbed 60% of our takeoff altitude
              * _and_ the desired altitude of the show trajectory at that time
@@ -1038,12 +1320,16 @@ bool ModeDroneShow::send_guided_mode_command_during_performance()
             // sent but we don' actually do anything
             if (!show_manager->is_motor_output_disabled()) {
                 // ArduPilot 4.7 guided API takes NED metres; the show manager
-                // still produces NEU centimetres internally.
+                // still produces NEU centimetres internally. After a takeoff
+                // from the pad, the height offset of the takeoff is still
+                // fading out.
+                float offset_rate_up_ms;
+                const float offset_up_m = liftoff_offset_up_m(offset_rate_up_ms);
                 const Vector3p pos_ned_m {
-                    command.pos.x * 0.01, command.pos.y * 0.01, -command.pos.z * 0.01
+                    command.pos.x * 0.01, command.pos.y * 0.01, -(command.pos.z * 0.01 + offset_up_m)
                 };
                 const Vector3f vel_ned_ms {
-                    command.vel.x * 0.01f, command.vel.y * 0.01f, -command.vel.z * 0.01f
+                    command.vel.x * 0.01f, command.vel.y * 0.01f, -(command.vel.z * 0.01f + offset_rate_up_ms)
                 };
                 const Vector3f accel_ned_mss {
                     command.acc.x * 0.01f, command.acc.y * 0.01f, -command.acc.z * 0.01f
@@ -1131,7 +1417,10 @@ void ModeDroneShow::_set_stage(DroneShowModeStage value)
     _stage = value;
     _last_stage_change_at = AP_HAL::millis();
 
-    _altitude_locked_above_takeoff_altitude = (_stage == DroneShowModeStage::DroneShow_Performing);
+    // A show followed from the pad is followed below the takeoff altitude as well
+    _altitude_locked_above_takeoff_altitude = (
+        _stage == DroneShowModeStage::DroneShow_Performing && !_following_from_pad
+    );
 
     copter.g2.drone_show_manager.notify_drone_show_mode_entered_stage(_stage);
 }
