@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import bisect
 import copy
+import json
 import math
 import os
 import shutil
@@ -4507,6 +4508,113 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if max(abs(e) for e in after_reboot) > 100:
             raise NotAchievedException("Fix time error after the reboot: %d..%d ms" %
                                        (min(after_reboot), max(after_reboot)))
+
+    def TagLog(self):
+        '''RTLS tag telemetry in LOGGING_DATA frames is written to the flight log and not forwarded'''
+        with open(os.path.join(self.rootdir(), "libraries", "AP_TagLog", "tests", "taglog_vectors.json")) as f:
+            vectors = json.load(f)
+        layouts = {r["log"]: r for r in vectors["records"]}
+        layouts["TGFC"] = vectors["fc_record"]
+        names = list(layouts.keys())
+        target = (self.sysid_thismav(), 1)
+
+        # the tag on SERIAL1, as on the vehicle a separate link from the ground; another system on SERIAL2
+        tag = mavutil.mavlink_connection("tcp:localhost:%u" % self.adjust_ardupilot_port(5762), robust_parsing=True,
+                                         source_system=7, source_component=mavutil.mavlink.MAV_COMP_ID_LOG)
+        other = mavutil.mavlink_connection("tcp:localhost:%u" % self.adjust_ardupilot_port(5763), robust_parsing=True,
+                                           source_system=42, source_component=1)
+        forwarded = []
+        self.install_message_hook_context(
+            lambda mav, m: forwarded.append(m) if m.get_type() == 'LOGGING_DATA' else None)
+        other.mav.heartbeat_send(mavutil.mavlink.MAV_TYPE_GCS, mavutil.mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0)
+        self.assert_receive_message('HEARTBEAT', mav=other, timeout=10)
+
+        def send(data, sequence, to=target):
+            tag.mav.logging_data_send(to[0], to[1], sequence, len(data), 1, list(data) + [0] * (249 - len(data)))
+            self.delay_sim_time(0.02)
+
+        accepted, last_sequence, bad, unknown = 0, 0, 0, 0
+        expected = {name: [] for name in names}
+        epoch_records = 0
+        for n, case in enumerate(vectors["cases"]):
+            data = bytes.fromhex(case["data"])
+            sequence = n if n < 10 else n + 5  # five frames lost on the way
+            send(data, sequence)
+            if 0 < len(data) <= vectors["data_max"] and data[0] == vectors["marker"]:
+                accepted += 1
+                last_sequence = sequence
+            bad += case["expect"]["bad"]
+            unknown += case["expect"]["unknown"]
+            for record in case["expect"]["records"]:
+                expected[record["log"]].append(record["fields"])
+            if case["name"] == "epoch-level-1":
+                epoch_records = (len(expected["TGEP"]) - 1, len(expected["TGRS"]) - 1)
+
+        self.progress("Frames addressed to another system or broadcast are not logged")
+        for to in (42, 1), (0, 0), (target[0], 0):
+            send(bytes.fromhex(vectors["cases"][0]["data"]), sequence + 1, to=to)
+        while True:
+            m = other.recv_match(type='LOGGING_DATA', blocking=True, timeout=5)
+            if m is None:
+                raise NotAchievedException("Frame for system 42 not forwarded to it")
+            forwarded.append(m)
+            if m.target_system == 42:
+                break
+
+        self.delay_sim_time(1.5)
+        send(bytes([vectors["marker"]]), last_sequence + 1)
+        accepted += 1
+        last_sequence += 1
+        self.delay_sim_time(1)
+
+        while True:
+            m = other.recv_match(type='LOGGING_DATA', blocking=False)
+            if m is None:
+                break
+            forwarded.append(m)
+        forwarded = [m for m in forwarded if (m.target_system, m.target_component) == target]
+        if forwarded:
+            raise NotAchievedException("Frames for this vehicle forwarded to another link: %s" % str(forwarded[0]))
+
+        dfreader = self.dfreader_for_current_onboard_log()
+        logged = {name: [] for name in names}
+        while True:
+            m = dfreader.recv_match(type=names)
+            if m is None:
+                break
+            logged[m.get_type()].append(m)
+
+        for name, layout in layouts.items():
+            fmt = next((f for f in dfreader.formats.values() if f.name == name), None)
+            if fmt is None or fmt.format != layout["format"] or ",".join(fmt.columns) != layout["labels"]:
+                raise NotAchievedException("%s: log format %s/%s, contract %s/%s" % (
+                    name, getattr(fmt, "format", None), getattr(fmt, "columns", None),
+                    layout["format"], layout["labels"]))
+            if name == "TGFC":
+                continue
+            if len(logged[name]) != len(expected[name]):
+                raise NotAchievedException("%s: %u records logged, %u expected" % (
+                    name, len(logged[name]), len(expected[name])))
+            for m, fields in zip(logged[name], expected[name]):
+                for label, value in fields.items():
+                    if getattr(m, label) != value:
+                        raise NotAchievedException("%s.%s = %s, expected %s" % (name, label, getattr(m, label), value))
+
+        tgep, tgrs = logged["TGEP"][epoch_records[0]], logged["TGRS"][epoch_records[1]]
+        if tgep.TimeUS != tgrs.TimeUS:
+            raise NotAchievedException("Records of one frame differ in TimeUS: %u, %u" % (tgep.TimeUS, tgrs.TimeUS))
+
+        counters = logged["TGFC"]
+        if len(counters) < 2 or (counters[0].Frm, counters[0].Seq) != (1, 0):
+            raise NotAchievedException("Expected a TGFC for the first frame and one at the end: %s" % str(counters))
+        for previous, m in zip(counters, counters[1:]):
+            if m.TimeUS - previous.TimeUS < 1000000:
+                raise NotAchievedException("TGFC less than a second apart: %s, %s" % (str(previous), str(m)))
+        last = counters[-1]
+        self.progress("TGFC: %s" % str(last))
+        if (last.Frm, last.Seq, last.Bad, last.Unk) != (accepted, last_sequence, bad, unknown):
+            raise NotAchievedException("TGFC Frm,Seq,Bad,Unk = %u,%u,%u,%u, expected %u,%u,%u,%u" % (
+                last.Frm, last.Seq, last.Bad, last.Unk, accepted, last_sequence, bad, unknown))
 
     def VisionPosition(self):
         """Disable GPS navigation, enable Vicon input."""
@@ -14140,6 +14248,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.TestGripperMission,
              self.VisionPosition,
              self.ExtNavClockReset,
+             self.TagLog,
              self.ATTITUDE_FAST,
              self.BaseLoggingRates,
              self.BodyFrameOdom,

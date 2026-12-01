@@ -35,6 +35,8 @@ Discord guidance does not. `AVCopter-4.6` is no longer supported
 | AXIOLIGHT boards: REVA (board ID 1153), REVB (1177), REVB-NOBARO (REVB without a barometer, the variant the fleet flies) | `libraries/AP_HAL_ChibiOS/hwdef/AXIOLIGHT-*/`, `Tools/bootloaders/AXIOLIGHT-REV*_bl.bin` | `defaults.parm` comments |
 | Firmware update from the SD card (REVB bootloader), and its SITL emulation | `Tools/AP_Bootloader/flash_from_sd.cpp`, `libraries/AP_HAL_SITL/SDCardOTA.cpp` | `Tools/AP_Bootloader/README.md` |
 | SITL IMU at 2 kHz (fast-rate thread), deeper Vicon buffer | `AP_InertialSensor_SITL.h`, `libraries/SITL/SIM_Vicon.cpp` | |
+| RTLS tag telemetry in the flight log: `LOGGING_DATA` frames addressed to the vehicle become the `TG*` records, `TGFC` counts what arrived | `libraries/AP_TagLog/` (`TagLog_Frame.c` plain C), the `LOGGING_DATA` case in `ArduCopter/GCS_MAVLink_Copter.cpp` | `rtls-tag-fc-log.md` |
+| MAVLink receive reads the rest of a frame in one UART read instead of one read per byte (no byte past a frame read before it is handled) | `GCS_MAVLINK::update_receive()`, `mavlink_frame_bytes_left()` in `GCS_MAVLink.h` | the code comment |
 
 ## Rules a change must keep
 
@@ -64,23 +66,32 @@ Discord guidance does not. `AVCopter-4.6` is no longer supported
   when the contract's vectors change and name the AxioStack revision.
 - **Extnav changes follow `rtls-tag-avcopter.md`**, which also lists the
   AXIOLIGHT defaults the tag relies on (`MAV3_OPTIONS` 2, `VISO_DELAY_MS`).
+- **The `TG*` records are a contract** (`rtls-tag-fc-log.md`) with the
+  tag's firmware: a change to a record or the frame rules updates the
+  contract and the tag side with it. `TagLog_Frame.c` is plain C like
+  `DroneShow_Gdmb.c`; its vectors (`libraries/AP_TagLog/tests/taglog_vectors.*`)
+  come from AxioStack `contracts/rtls-tag-fc-log-vectors/` through
+  `tests/gen_taglog_vectors.py`, which names the AxioStack revision.
 
 ## Testing
 
-Of these, CI runs only `VisionPosition`, `DroneShowGdmb` and
+Of these, CI runs only `test_taglog`, `test_mavlink_receive`,
+`test_mavlink_frame_reads`, `VisionPosition`, `TagLog`, `DroneShowGdmb` and
 `DroneShowFollowFromPad`
 ([docs/axiovel-ci.md](docs/axiovel-ci.md)).
 Run what covers your change and say in the PR what you ran.
 
 - Unit tests (GTest): `./waf configure --board sitl`, then
   `./waf --targets tests/<name>` and `build/sitl/tests/<name>`: `test_gdmb`
-  (reader against the golden vectors), `test_sdcard_ota`,
-  `test_jitter_correction`, `test_baro_bmp581`.
+  (reader against the golden vectors), `test_taglog` (tag telemetry frames
+  against the contract's vectors, truncated and random frames), `test_sdcard_ota`,
+  `test_jitter_correction`, `test_baro_bmp581`, `test_mavlink_receive` and
+  `test_mavlink_frame_reads` (MAVLink receive against byte-by-byte reads).
 - Autotests (`Tools/autotest/autotest.py build.Copter test.Copter.<name>`):
   `DroneShowGdmb` (a certified `.gdmb` flown in SHOW mode; its fixture is
   one drone of axio-e2e's `specs/shows/quartet.gdm`), `DroneShowTakeoffPadSink`,
   `DroneShowFollowFromPad` (takeoff with `SHOW_FOLLOW_ALT`, same fixture),
-  `ExtNavClockReset`,
+  `ExtNavClockReset`, `TagLog` (tag telemetry frames into the log, not forwarded),
   `VisionPosition` (per-axis covariance, extnav Z origin), `VirtualCompass`,
   `VirtualCompassMission` and their `RateThread` variants.
 - Show-mode SITL scripts in `Tools/scripts/`: `show_schedule_sitl.py` (mode 2
