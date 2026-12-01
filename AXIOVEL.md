@@ -89,6 +89,8 @@ Run what covers your change and say in the PR what you ran.
 - Autotests (`Tools/autotest/autotest.py build.Copter test.Copter.<name>`):
   `DroneShowGdmb` (a certified `.gdmb` flown in SHOW mode; its fixture is
   one drone of axio-e2e's `specs/shows/quartet.gdm`), `DroneShowTakeoffPadSink`,
+  `DroneShowGdmbLandingGate` (post-show landing on the `.gdmb` end with
+  `SHOW_LAND_XY_ERR`: hold at the entry altitude, timeout, touchdown),
   `ExtNavClockReset`, `TagLog` (tag telemetry frames into the log, not forwarded),
   `VisionPosition` (per-axis covariance, extnav Z origin), `VirtualCompass`,
   `VirtualCompassMission` and their `RateThread` variants.
