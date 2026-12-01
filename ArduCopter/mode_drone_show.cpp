@@ -803,13 +803,13 @@ void ModeDroneShow::performing_run()
                 loiter_start();
                 break;
             case PostAction_Land:
-                landing_start();
+                landing_start(/* at_show_landing_target = */ true);
                 break;
             default:
                 // This should not happen but let's be defensive. Safest is to
                 // land in place, and it is consistent with legacy behaviour
                 gcs().send_text(MAV_SEVERITY_WARNING, "Invalid post-show action, landing in place");
-                landing_start();
+                landing_start(/* at_show_landing_target = */ false);
                 break;
         }
     }
@@ -820,22 +820,163 @@ bool ModeDroneShow::performing_completed() const
     return copter.g2.drone_show_manager.is_performance_completed();
 }
 
-// starts the phase where we are landing at the place where we are, used at
-// the end of a show
-void ModeDroneShow::landing_start()
+// Never anchor the landing to a target farther than this from the current
+// position; a larger distance indicates a mismatch between the trajectory and
+// the actual flight, and the safest course of action is to land in place.
+static constexpr float LANDING_TARGET_SANITY_DISTANCE_M = 5.0f;
+
+// starts the landing phase. When at_show_landing_target is set (used at the
+// end of a show), the landing is anchored to the intended landing position of
+// the show trajectory instead of the incidental stopping point of the
+// position controller; otherwise we land at the place where we are (used by
+// the failsafe-style call sites).
+void ModeDroneShow::landing_start(bool at_show_landing_target)
 {
+    AC_DroneShowManager* show_manager = &copter.g2.drone_show_manager;
+
     _set_stage(DroneShow_Landing);
 
-    // TODO(ntamas): set stopping point of loiter nav properly so we land as
-    // close to our destination as possible
+    _landing_target_valid = false;
+    _landing_descent_started = false;
+
+    if (at_show_landing_target) {
+        Vector3p target_ned_m;
+        if (show_manager->get_landing_position_NED_m(target_ned_m)) {
+            const Vector3p& position_ned_m = pos_control->get_pos_estimate_NED_m();
+            const float distance_m = (target_ned_m.xy() - position_ned_m.xy()).length();
+            if (distance_m > LANDING_TARGET_SANITY_DISTANCE_M) {
+                gcs().send_text(
+                    MAV_SEVERITY_WARNING, "Landing target %.1fm away, landing in place",
+                    static_cast<double>(distance_m)
+                );
+#if AP_FENCE_ENABLED
+            } else if (!copter.fence.check_horizontal_destination_within_fence(
+                Location::from_ekf_offset_NED_m(target_ned_m, Location::AltFrame::ABOVE_ORIGIN)
+            )) {
+                // never anchor the descent to a point outside the fence; this
+                // covers the ungated path too, where no guided-mode fence
+                // check would otherwise run. Only the horizontal fences are
+                // relevant: the anchor's altitude is never commanded (LAND
+                // uses only its XY), and the floor fence -- which a ground
+                // level trajectory endpoint would always violate -- is
+                // auto-disabled while landing anyway
+                gcs().send_text(MAV_SEVERITY_WARNING, "Landing target outside fence, landing in place");
+#endif
+            } else {
+                _landing_target_ned_m = target_ned_m;
+                _landing_target_valid = true;
+            }
+        }
+    }
+
+    if (
+        _landing_target_valid && show_manager->get_landing_max_xy_error_m() > 0 &&
+        !copter.ap.land_complete
+    ) {
+        const Vector3p& position_ned_m = pos_control->get_pos_estimate_NED_m();
+        const float error_m = (_landing_target_ned_m.xy() - position_ned_m.xy()).length();
+        const float max_error_m = show_manager->get_landing_max_xy_error_m();
+        if (error_m <= max_error_m) {
+            // Already within the margin: descend right away, anchored to the
+            // intended landing position.
+            landing_start_descent();
+        } else {
+            // Move to the intended landing XY in guided mode while holding
+            // the altitude at which the gate was entered. The descent starts
+            // from landing_run() once the horizontal error drops below the
+            // limit or the configured wait expires.
+            Vector3p hold_target_ned_m = _landing_target_ned_m;
+            hold_target_ned_m.z = position_ned_m.z;
+            gcs().send_text(
+                MAV_SEVERITY_INFO, "Landing hold: %.2fm XY at D=%.2fm",
+                static_cast<double>(error_m), static_cast<double>(hold_target_ned_m.z)
+            );
+
+            copter.mode_guided.init(true);
+            if (!copter.mode_guided.set_pos_NED_m(hold_target_ned_m)) {
+                // The hold target was rejected, which can only mean it
+                // violates the fence. Do not anchor the descent to a point
+                // we are not allowed to reach -- land in place instead.
+                _landing_target_valid = false;
+                landing_start_descent();
+            }
+        }
+    } else {
+        landing_start_descent();
+    }
+}
+
+// starts the actual descent of the landing phase
+void ModeDroneShow::landing_start_descent()
+{
+    _landing_descent_started = true;
 
     // call regular land flight mode initialisation and ask it to ignore checks
     copter.mode_land.init(/* ignore_checks = */ true);
+
+    if (_landing_target_valid) {
+        // Anchor the descent to the intended landing position instead of the
+        // stopping point inherited from the previous controller state so we
+        // land as close to our destination as possible
+        pos_control->set_pos_desired_NE_m(_landing_target_ned_m.xy());
+    }
 }
 
 // performs the landing stage
 void ModeDroneShow::landing_run()
 {
+    if (!_landing_descent_started) {
+        // we are holding altitude while moving to the intended landing
+        // position until the horizontal error drops below the limit or we
+        // time out
+        AC_DroneShowManager* show_manager = &copter.g2.drone_show_manager;
+
+        if (copter.ap.land_complete) {
+            // the land detector declared a landing while we were holding
+            // (e.g. the drone settled on the pad); guided cannot climb out
+            // of a latched landing, so finish the landing instead of idling
+            // until the timeout
+            gcs().send_text(MAV_SEVERITY_INFO, "Landing hold ended by land detector");
+            landing_start_descent();
+            return;
+        }
+
+        copter.mode_guided.run();
+
+        const Vector3p& position_ned_m = pos_control->get_pos_estimate_NED_m();
+        const float error_m = (_landing_target_ned_m.xy() - position_ned_m.xy()).length();
+        const float max_error_m = show_manager->get_landing_max_xy_error_m();
+        const float max_wait_msec = show_manager->get_landing_max_wait_sec() * 1000.0f;
+
+        const bool xy_converged = error_m <= max_error_m;
+
+        if (xy_converged) {
+            gcs().send_text(
+                MAV_SEVERITY_INFO, "Landing gate reached: %.2fm XY",
+                static_cast<double>(error_m)
+            );
+            landing_start_descent();
+        } else if (get_elapsed_time_since_last_stage_change_msec() >= max_wait_msec) {
+            gcs().send_text(
+                MAV_SEVERITY_WARNING, "Landing with %.2fm XY error after timeout",
+                static_cast<double>(error_m)
+            );
+            landing_start_descent();
+        }
+
+        return;
+    }
+
+    // TODO: final "slow down" phase for docking-station landings: in the
+    // last moments before touchdown, reduce the descent speed below
+    // LAND_SPEED (and keep re-aiming at _landing_target_ned_m) so that the
+    // drone settles right into the dock instead of arriving at full landing
+    // speed. Upstream does the same for precision landing in
+    // Mode::land_run_vertical_control() (slow-down scaled by the XY error
+    // when 0.35-2 m above the target). Here the trigger would be the height
+    // above the trajectory's landing point, since there is no rangefinder.
+    // Not implemented yet; see the "Follow-up" section of the docking PR.
+
     // call regular land flight mode run function
     copter.mode_land.run();
 

@@ -26,6 +26,7 @@ Discord guidance does not. `AVCopter-4.6` is no longer supported
 | `.gdmb` reader and SHOW-mode executor with acceleration feed-forward (`SHOW_CTRL_MODE` bits, `SHOW_ACC_FF_GAIN`, `SHOW_ACC_FF_MAX`) | `DroneShow_Gdmb.c` (plain C, no ArduPilot dependency), `AC_DroneShowManager_Gdmb.cpp`, `ArduCopter/mode_drone_show.cpp` | `gdm-format.md`; AxioStack ADR 0002 |
 | Show start on the UWB cluster clock, `SHOW_SYNC_MODE` 2 (`AXIO_SHOW_CLOCK`, `AXIO_SHOW_SCHEDULE`, the status echo) | `AC_DroneShowManager_Timing.cpp`, `DroneShow_CustomPackets.h` | `show-timing.md` |
 | RC show-start switch sampled at the RC loop rate | `RC_Channels::read_aux_show_start()`, `ArduCopter/Copter.cpp` | the code comment |
+| Post-show landing anchored to the end of the show trajectory (the `.gdmb` file or the `.skyb` trajectory), with an opt-in XY gate before the descent (`SHOW_LAND_XY_ERR`, `SHOW_LAND_WAIT`) for docking pads | `ModeDroneShow::landing_start()`, `AC_DroneShowManager::get_landing_position_NED_m()`, `AC_Fence::check_horizontal_destination_within_fence()` | the `SHOW_LAND_*` descriptions |
 | Second LED output (`SHOW_LED1_*`), RGBW/GRBW strips, LED blackout before the tag cuts power (`MAV_CMD_USER_2`, param1 = 2) | `AC_DroneShowManager_Lights.cpp`, `DroneShowLED_NeoPixel_RGBW.cpp`, `AC_DroneShowManager_Commands.cpp` | |
 | IMU die temperatures in the standard telemetry profile | `AC_DroneShowManager_Telemetry.cpp` | `rtls-fleet-health.md` |
 | External navigation from the RTLS tag: per-axis covariance (`VISO_ALT_M_NSE`), extnav Z on the private origin, fixes up to 100 Hz, clock restart after a tag reboot | `libraries/AP_VisualOdom/`, `libraries/AP_NavEKF3/`, `libraries/AP_RTC/JitterCorrection.cpp` | `rtls-tag-avcopter.md` |
@@ -88,6 +89,8 @@ Run what covers your change and say in the PR what you ran.
 - Autotests (`Tools/autotest/autotest.py build.Copter test.Copter.<name>`):
   `DroneShowGdmb` (a certified `.gdmb` flown in SHOW mode; its fixture is
   one drone of axio-e2e's `specs/shows/quartet.gdm`), `DroneShowTakeoffPadSink`,
+  `DroneShowGdmbLandingGate` (post-show landing on the `.gdmb` end with
+  `SHOW_LAND_XY_ERR`: hold at the entry altitude, timeout, touchdown),
   `ExtNavClockReset`, `TagLog` (tag telemetry frames into the log, not forwarded),
   `VisionPosition` (per-axis covariance, extnav Z origin), `VirtualCompass`,
   `VirtualCompassMission` and their `RateThread` variants.

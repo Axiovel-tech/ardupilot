@@ -13903,6 +13903,79 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.context_pop()
             self.reboot_sitl()
 
+    def DroneShowGdmbLandingGate(self):
+        '''post-show landing of a .gdmb: XY gate holds altitude, times out, lands on the .gdmb end'''
+        # QUARTET d001 as in DroneShowGdmb. Its .gdmb ends hovering 1 m above
+        # its pad, (-0.4, -0.4) in the show frame (NWU), so the landing
+        # anchor is the pad.
+        with open(os.path.join(testdir, "ArduCopter_Tests", "DroneShowGdmb", "quartet-d001.gdmb"), "rb") as f:
+            gdmb = f.read()
+        pad = (-0.4, -0.4)
+
+        self.context_push()
+        os.makedirs("axio", exist_ok=True)
+        with open(os.path.join("axio", "show.bin"), "wb") as f:
+            f.write(gdmb)
+        self.wait_ready_to_arm()
+        here = self.assert_receive_message('GLOBAL_POSITION_INT')
+        origin = self.offset_location_ne(
+            mavutil.location(here.lat * 1e-7, here.lon * 1e-7, 0, 0), -pad[0], pad[1])
+        pad_location = mavutil.location(here.lat * 1e-7, here.lon * 1e-7, 0, 0)
+        self.set_parameters({
+            "SHOW_ORIGIN_LAT": int(round(origin.lat * 1e7)),
+            "SHOW_ORIGIN_LNG": int(round(origin.lng * 1e7)),
+            "SHOW_ORIENTATION": 0,
+            "SHOW_TAKEOFF_ALT": 1,
+            "SHOW_POST_ACTION": 1,  # land
+            # unattainable margin: the gate must hold, time out and still land
+            "SHOW_LAND_XY_ERR": 0.001,
+            "SHOW_LAND_WAIT": 5,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+
+        # relative altitude after the gate was entered
+        hold_alts = []
+
+        def hook(mav, m):
+            if m.get_type() == 'STATUSTEXT' and "Landing hold:" in m.text:
+                hold_alts.append([])
+            elif m.get_type() == 'GLOBAL_POSITION_INT' and hold_alts:
+                hold_alts[-1].append(m.relative_alt * 0.001)
+
+        self.context_collect('STATUSTEXT')
+        self.install_message_hook_context(hook)
+        try:
+            self.schedule_drone_show(20)
+            self.wait_armed(timeout=30)
+            self.wait_statustext("Landing hold:", timeout=120, check_context=True)
+            entry_alt = self.assert_receive_message('GLOBAL_POSITION_INT').relative_alt * 0.001
+            self.wait_statustext("XY error after timeout", timeout=30, check_context=True)
+            self.wait_disarmed(timeout=60)
+
+            texts = [m.text for m in self.context_collection('STATUSTEXT')]
+            for unwanted in ("landing in place", "Landing gate reached"):
+                if any(unwanted in t for t in texts):
+                    raise NotAchievedException("Unexpected statustext containing %r: %s" % (unwanted, texts))
+            if len(hold_alts) != 1:
+                raise NotAchievedException("Expected one landing hold, got %u" % len(hold_alts))
+            highest = max(hold_alts[0])
+            self.progress("Gate entered at %.2f m; highest after entry %.2f m" % (entry_alt, highest))
+            if highest > entry_alt + 0.15:
+                raise NotAchievedException("Climbed %.2f m above the gate-entry altitude" % (highest - entry_alt))
+
+            landed = self.assert_receive_message('GLOBAL_POSITION_INT')
+            error = self.get_distance(
+                mavutil.location(landed.lat * 1e-7, landed.lon * 1e-7, 0, 0), pad_location)
+            self.progress("Landed %.3f m from the .gdmb end" % error)
+            if error > 0.15:
+                raise NotAchievedException("Landed %.3f m from the .gdmb end" % error)
+        finally:
+            os.remove(os.path.join("axio", "show.bin"))
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
     def tests1a(self):
         '''return list of all tests'''
         ret = super(AutoTestCopter, self).tests()  # about 5 mins and ~20 initial tests from autotest/vehicle_test_suite.py
@@ -14016,6 +14089,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.GPSViconSwitching,
              self.DroneShowTakeoffPadSink,
              self.DroneShowGdmb,
+             self.DroneShowGdmbLandingGate,
         ])
         return ret
 
