@@ -99,6 +99,12 @@ jobs:
             ./build/sitl/tests/$t
           done
 
+      - name: Run the show LED colour mix unit test
+        shell: bash
+        run: |
+          ./waf --targets tests/test_white_mix
+          ./build/sitl/tests/test_white_mix
+
       - name: Upload SITL failure artifacts
         uses: actions/upload-artifact@v4
         if: failure()

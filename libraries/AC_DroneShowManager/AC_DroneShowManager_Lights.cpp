@@ -7,6 +7,7 @@
 #include <skybrush/skybrush.h>
 
 #include "DroneShowLEDFactory.h"
+#include "DroneShow_WhiteMix.h"
 
 // Group mask indicating all groups
 #define ALL_GROUPS 0
@@ -616,15 +617,40 @@ void AC_DroneShowManager::_update_lights()
             sb_rgbw_conversion_t conv;
             sb_rgbw_color_t rgbw_color;
 
+            const int8_t white_mode = _params.led_specs[i].white_mode;
+
             if (enhance_brightness && color.red == color.green && color.green == color.blue) {
                 sb_rgbw_conversion_use_fixed_value(&conv, color.red);
-            } else if (_params.led_specs[i].white_temperature > 0) {
-                sb_rgbw_conversion_use_color_temperature(&conv, _params.led_specs[i].white_temperature);
+                rgbw_color = sb_rgb_color_to_rgbw(color, conv);
+            } else if (white_mode == LedWhiteMode_Off) {
+                sb_rgbw_conversion_turn_off(&conv);
+                rgbw_color = sb_rgb_color_to_rgbw(color, conv);
+            } else if (white_mode == LedWhiteMode_Calibrated) {
+                const uint8_t rgb[3] = { color.red, color.green, color.blue };
+                const float balance[3] = {
+                    _params.led_calibration.balance[0],
+                    _params.led_calibration.balance[1],
+                    _params.led_calibration.balance[2],
+                };
+                const float white_ref[3] = {
+                    _params.led_calibration.white_ref[0],
+                    _params.led_calibration.white_ref[1],
+                    _params.led_calibration.white_ref[2],
+                };
+                uint8_t out[4];
+                drone_show_color_mix(rgb, balance, white_ref, _params.led_calibration.max_gain, out);
+                rgbw_color.red = out[0];
+                rgbw_color.green = out[1];
+                rgbw_color.blue = out[2];
+                rgbw_color.white = out[3];
             } else {
-                sb_rgbw_conversion_use_min_subtraction(&conv);
+                if (_params.led_specs[i].white_temperature > 0) {
+                    sb_rgbw_conversion_use_color_temperature(&conv, _params.led_specs[i].white_temperature);
+                } else {
+                    sb_rgbw_conversion_use_min_subtraction(&conv);
+                }
+                rgbw_color = sb_rgb_color_to_rgbw(color, conv);
             }
-
-            rgbw_color = sb_rgb_color_to_rgbw(color, conv);
             flush_needed[i] = rgb_led->set_rgbw(
                 rgbw_color.red, rgbw_color.green, rgbw_color.blue, rgbw_color.white, false
             );

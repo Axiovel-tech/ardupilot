@@ -27,6 +27,7 @@ Discord guidance does not. `AVCopter-4.6` is no longer supported
 | Show start on the UWB cluster clock, `SHOW_SYNC_MODE` 2 (`AXIO_SHOW_CLOCK`, `AXIO_SHOW_SCHEDULE`, the status echo) | `AC_DroneShowManager_Timing.cpp`, `DroneShow_CustomPackets.h` | `show-timing.md` |
 | RC show-start switch sampled at the RC loop rate | `RC_Channels::read_aux_show_start()`, `ArduCopter/Copter.cpp` | the code comment |
 | Second LED output (`SHOW_LED1_*`), RGBW/GRBW strips, LED blackout before the tag cuts power (`MAV_CMD_USER_2`, param1 = 2) | `AC_DroneShowManager_Lights.cpp`, `DroneShowLED_NeoPixel_RGBW.cpp`, `AC_DroneShowManager_Commands.cpp` | |
+| Calibrated RGBW colour (`SHOW_LEDx_WMODE` 2): die balance (`SHOW_LED_BALR/BALG/BALB`), measured white die (`SHOW_LED_WRED/WGRN/WBLU`), brightness cap (`SHOW_LED_KMAX`); on by default on AXIOLIGHT-REVB with drone 11's values | `DroneShow_WhiteMix.c` (plain C), `AC_DroneShowManager_Lights.cpp` | `DroneShow_WhiteMix.h`, the REVB `defaults.parm` comment |
 | IMU die temperatures in the standard telemetry profile | `AC_DroneShowManager_Telemetry.cpp` | `rtls-fleet-health.md` |
 | External navigation from the RTLS tag: per-axis covariance (`VISO_ALT_M_NSE`), extnav Z on the private origin, fixes up to 100 Hz, clock restart after a tag reboot | `libraries/AP_VisualOdom/`, `libraries/AP_NavEKF3/`, `libraries/AP_RTC/JitterCorrection.cpp` | `rtls-tag-avcopter.md` |
 | EKF3 virtual compass yaw source (`EK3_SRC1_YAW` = 9, `EK3_SRC_VC_YAW`) | `AP_NavEKF3_MagFusion.cpp`, `AP_NavEKF/AP_NavEKF_Source.cpp` | |
@@ -75,7 +76,8 @@ Discord guidance does not. `AVCopter-4.6` is no longer supported
 ## Testing
 
 Of these, CI runs only `test_taglog`, `test_mavlink_receive`,
-`test_mavlink_frame_reads`, `VisionPosition`, `TagLog` and `DroneShowGdmb`
+`test_mavlink_frame_reads`, `test_white_mix`, `VisionPosition`, `TagLog` and
+`DroneShowGdmb`
 ([docs/axiovel-ci.md](docs/axiovel-ci.md)).
 Run what covers your change and say in the PR what you ran.
 
@@ -84,7 +86,8 @@ Run what covers your change and say in the PR what you ran.
   (reader against the golden vectors), `test_taglog` (tag telemetry frames
   against the contract's vectors, truncated and random frames), `test_sdcard_ota`,
   `test_jitter_correction`, `test_baro_bmp581`, `test_mavlink_receive` and
-  `test_mavlink_frame_reads` (MAVLink receive against byte-by-byte reads).
+  `test_mavlink_frame_reads` (MAVLink receive against byte-by-byte reads),
+  `test_white_mix` (calibrated RGBW colour mixing).
 - Autotests (`Tools/autotest/autotest.py build.Copter test.Copter.<name>`):
   `DroneShowGdmb` (a certified `.gdmb` flown in SHOW mode; its fixture is
   one drone of axio-e2e's `specs/shows/quartet.gdm`), `DroneShowTakeoffPadSink`,

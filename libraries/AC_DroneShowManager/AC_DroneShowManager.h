@@ -785,7 +785,24 @@ private:
 
             // Minimum brightness threshold (as a ratio 0-1) below which LED is turned off
             AP_Float min_brightness;
+
+            // How the white die of an RGBW LED is used (LedWhiteMode)
+            AP_Int8 white_mode;
         } led_specs[RGB_LED_OUTPUT_COUNT];
+
+        // Measured description of the RGBW LEDs, shared by all LED outputs and
+        // used by those whose white_mode is Calibrated (see DroneShow_WhiteMix.h)
+        struct {
+            // Light of the white die at full drive, per colour channel, as a
+            // multiple of the colour die at full drive
+            AP_Float white_ref[3];
+
+            // Drive of each colour die per unit of show colour (die balance)
+            AP_Float balance[3];
+
+            // Largest brightness gain over the balanced colour dies; 0 = no cap
+            AP_Float max_gain;
+        } led_calibration;
 
         struct {
             // Specifies the type of the pyrotechnic device
