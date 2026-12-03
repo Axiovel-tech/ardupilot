@@ -164,7 +164,7 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @Description: How an RGBW LED output turns show colours into drive values. Auto keeps the previous behaviour: SHOW_LED0_WTEMP if it is set, otherwise the white die takes min(R,G,B), which assumes balanced colour dies and a white die that emits exactly their light together. Off leaves the white die dark. Calibrated uses the measured LED description in SHOW_LED_BALR/BALG/BALB, SHOW_LED_WRED/WGRN/WBLU and SHOW_LED_KMAX: it balances the colour dies, puts the neutral part of the colour on the white die and keeps the hue.
     // @Values: 0:Auto, 1:Off, 2:Calibrated
     // @User: Advanced
-    AP_GROUPINFO("LED0_WMODE", 49, AC_DroneShowManager, _params.led_specs[0].white_mode, LedWhiteMode_Auto),
+    AP_GROUPINFO("LED0_WMODE", 54, AC_DroneShowManager, _params.led_specs[0].white_mode, LedWhiteMode_Auto),
 
     // @Param: LED_WRED
     // @DisplayName: Red content of the white die
@@ -197,8 +197,9 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @User: Advanced
     AP_GROUPINFO("LED1_WMODE", 53, AC_DroneShowManager, _params.led_specs[1].white_mode, LedWhiteMode_Auto),
 
-    // Indices 54-56 are unused; never released, but bench drone 11 holds stale
-    // values there from a test build, so prefer other free indices first
+    // LED0_WMODE and LED_KMAX use 54 and 55 because 49 is SHOW_FOLLOW_ALT and
+    // 62-63 are SHOW_LAND_XY_ERR and SHOW_LAND_WAIT. 56 is the last free index
+    // in this group; 0 counts as 63 in a nested group.
 
     // @Param: LED_BALR
     // @DisplayName: Red die balance
@@ -230,7 +231,7 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @Range: 0 10
     // @Increment: 0.1
     // @User: Advanced
-    AP_GROUPINFO("LED_KMAX", 62, AC_DroneShowManager, _params.led_calibration.max_gain, 0.0f),
+    AP_GROUPINFO("LED_KMAX", 55, AC_DroneShowManager, _params.led_calibration.max_gain, 0.0f),
 
     // @Param: MODE_BOOT
     // @DisplayName: Conditions for entering show mode
