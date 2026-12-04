@@ -83,7 +83,8 @@ jobs:
             test.Copter.VisionPosition \
             test.Copter.TagLog \
             test.Copter.MAV_CMD_CONDITION_YAW \
-            test.Copter.DroneShowGdmb
+            test.Copter.DroneShowGdmb \
+            test.Copter.DroneShowFollowFromPad
 
       - name: Run the AP_TagLog unit test
         shell: bash

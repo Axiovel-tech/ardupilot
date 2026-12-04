@@ -24,6 +24,7 @@ Discord guidance does not. `AVCopter-4.6` is no longer supported
 |---|---|---|
 | Show slot `/axio/show.bin`: one file, `.gdmb` or `.skyb` by magic, CRC required, `SHOW_SLOT_VER` = 1 | `libraries/AC_DroneShowManager/AC_DroneShowManager_Loader.cpp` | `gdm-format.md` §9, `show-artifacts.md` |
 | `.gdmb` reader and SHOW-mode executor with acceleration feed-forward (`SHOW_CTRL_MODE` bits, `SHOW_ACC_FF_GAIN`, `SHOW_ACC_FF_MAX`) | `DroneShow_Gdmb.c` (plain C, no ArduPilot dependency), `AC_DroneShowManager_Gdmb.cpp`, `ArduCopter/mode_drone_show.cpp` | `gdm-format.md`; AxioStack ADR 0002 |
+| Show takeoff that follows the show trajectory from the pad (`SHOW_FOLLOW_ALT` above 0; 0, the default, keeps the Skybrush takeoff to `SHOW_TAKEOFF_ALT`) | `ArduCopter/mode_drone_show.cpp` (`liftoff_*`), `AC_DroneShowManager_Loader.cpp` | the `SHOW_FOLLOW_ALT` description |
 | Show start on the UWB cluster clock, `SHOW_SYNC_MODE` 2 (`AXIO_SHOW_CLOCK`, `AXIO_SHOW_SCHEDULE`, the status echo) | `AC_DroneShowManager_Timing.cpp`, `DroneShow_CustomPackets.h` | `show-timing.md` |
 | RC show-start switch sampled at the RC loop rate | `RC_Channels::read_aux_show_start()`, `ArduCopter/Copter.cpp` | the code comment |
 | Second LED output (`SHOW_LED1_*`), RGBW/GRBW strips, LED blackout before the tag cuts power (`MAV_CMD_USER_2`, param1 = 2) | `AC_DroneShowManager_Lights.cpp`, `DroneShowLED_NeoPixel_RGBW.cpp`, `AC_DroneShowManager_Commands.cpp` | |
@@ -75,7 +76,8 @@ Discord guidance does not. `AVCopter-4.6` is no longer supported
 ## Testing
 
 Of these, CI runs only `test_taglog`, `test_mavlink_receive`,
-`test_mavlink_frame_reads`, `VisionPosition`, `TagLog` and `DroneShowGdmb`
+`test_mavlink_frame_reads`, `VisionPosition`, `TagLog`, `DroneShowGdmb` and
+`DroneShowFollowFromPad`
 ([docs/axiovel-ci.md](docs/axiovel-ci.md)).
 Run what covers your change and say in the PR what you ran.
 
@@ -88,6 +90,7 @@ Run what covers your change and say in the PR what you ran.
 - Autotests (`Tools/autotest/autotest.py build.Copter test.Copter.<name>`):
   `DroneShowGdmb` (a certified `.gdmb` flown in SHOW mode; its fixture is
   one drone of axio-e2e's `specs/shows/quartet.gdm`), `DroneShowTakeoffPadSink`,
+  `DroneShowFollowFromPad` (takeoff with `SHOW_FOLLOW_ALT`, same fixture),
   `ExtNavClockReset`, `TagLog` (tag telemetry frames into the log, not forwarded),
   `VisionPosition` (per-axis covariance, extnav Z origin), `VirtualCompass`,
   `VirtualCompassMission` and their `RateThread` variants.

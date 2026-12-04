@@ -6,6 +6,7 @@ AP_FLAKE8_CLEAN
 
 from __future__ import annotations
 
+import bisect
 import copy
 import json
 import math
@@ -13730,14 +13731,28 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         with open(os.path.join("axio", "show.bin"), "wb") as f:
             f.write(data)
 
-    def schedule_drone_show(self, lead_time):
-        '''schedule the show lead_time seconds from now (GPS time of week) and authorize it'''
+    def schedule_drone_show(self, lead_time, authorize=True):
+        '''schedule the show lead_time seconds from now (GPS time of week) and authorize it.
+        Returns the Unix time of the start.'''
         unix = self.assert_receive_message('SYSTEM_TIME', timeout=5).time_unix_usec * 1e-6
+        start_gps = int(unix - 315964800 + 18 + lead_time)
         self.set_parameters({
-            "SHOW_START_TIME": int(unix - 315964800 + 18 + lead_time) % 604800,
-            "SHOW_START_AUTH": 1,
+            "SHOW_START_TIME": start_gps % 604800,
+            "SHOW_START_AUTH": 1 if authorize else 0,
         })
         self.change_mode(self.DRONE_SHOW_MODE)
+        return start_gps + 315964800 - 18
+
+    def authorize_drone_show_at(self, unix_time):
+        '''authorize the scheduled show once the vehicle's clock reaches unix_time'''
+        self.context_push()
+        self.set_message_rate_hz('SYSTEM_TIME', 20)
+        try:
+            while self.assert_receive_message('SYSTEM_TIME', timeout=5).time_unix_usec * 1e-6 < unix_time:
+                pass
+        finally:
+            self.context_pop()
+        self.set_parameter("SHOW_START_AUTH", 1)
 
     def drone_show_stages(self):
         '''returns the show stage changes in the current onboard log'''
@@ -13903,6 +13918,230 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.context_pop()
             self.reboot_sitl()
 
+    def drone_show_liftoff_report(self):
+        '''returns measurements of the last takeoff in the current onboard log:
+        stage times, and the show reference against the estimate and the truth'''
+        dfreader = self.dfreader_for_current_onboard_log()
+        stages, shrf, sim = [], [], []
+        takeoff_clock = None
+        while True:
+            m = dfreader.recv_match(type=['SHOW', 'SHRF', 'SIM2'])
+            if m is None:
+                break
+            t = m.TimeUS * 1e-6
+            if m.get_type() == 'SHOW':
+                if not stages or stages[-1][1] != m.Stage:
+                    stages.append((t, m.Stage))
+                    if m.Stage == self.DRONE_SHOW_STAGE_TAKEOFF:
+                        takeoff_clock = m.ClockMS * 1e-3
+            elif m.get_type() == 'SHRF':
+                shrf.append((t, m.PN, m.PE, m.PU, m.N, m.E, m.U))
+            else:
+                sim.append((t, -m.PD))
+        takeoffs = [i for i, (t, stage) in enumerate(stages) if stage == self.DRONE_SHOW_STAGE_TAKEOFF]
+        if not takeoffs:
+            raise NotAchievedException("No takeoff stage in the log: %s" % str(stages))
+        i = takeoffs[-1]
+        t_takeoff = stages[i][0]
+        after = [stage for (t, stage) in stages[i+1:]]
+        t_performing = stages[i+1][0] if after and after[0] == self.DRONE_SHOW_STAGE_PERFORMING else None
+        return {
+            "t_takeoff": t_takeoff,
+            "takeoff_clock": takeoff_clock,  # time since the start of the show when the takeoff started
+            "t_performing": t_performing,
+            "stages_after_takeoff": after,
+            "shrf": [r for r in shrf if r[0] >= t_takeoff],
+            "sim": sim,
+        }
+
+    def DroneShowFollowFromPad(self):
+        '''SHOW_FOLLOW_ALT: the show trajectory is followed from the pad, without a takeoff of its own'''
+        with open(os.path.join(testdir, "ArduCopter_Tests", "DroneShowGdmb", "quartet-d001.gdmb"), "rb") as f:
+            gdmb = f.read()
+        pad = (-0.4, -0.4)  # show frame (NWU) start of d001
+        # where the drone stands, north and east of its pad. The origin parameters travel as
+        # floats, which moves the pad by centimetres, so the error itself is read from the log.
+        placement_error = (0.12, -0.09)
+        follow_alt = 0.2
+
+        self.context_push()
+        self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+        os.makedirs("axio", exist_ok=True)
+        with open(os.path.join("axio", "show.bin"), "wb") as f:
+            f.write(gdmb)
+        self.wait_ready_to_arm()
+        self.set_parameters({
+            "EK3_SRC1_POSXY": 6,
+            "EK3_SRC1_VELXY": 0,
+            "EK3_SRC1_POSZ": 6,
+            "EK3_SRC1_VELZ": 0,
+            "EK3_IMU_MASK": 1,
+            "VISO_TYPE": 1,
+            "SERIAL5_PROTOCOL": 2,
+            "SIM_VICON_TMASK": 1,
+            "SIM_VICON_RATE": 50,
+            "SHOW_TAKEOFF_ALT": 1,
+            "SHOW_FOLLOW_ALT": follow_alt,
+            "SHOW_OPTIONS": 8,  # SHRF
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        # the show origin that puts the pad of d001 the placement error away from where the
+        # vehicle believes it stands (orientation 0: north = x, east = -y)
+        here = self.assert_receive_message('GLOBAL_POSITION_INT')
+        origin = self.offset_location_ne(
+            mavutil.location(here.lat * 1e-7, here.lon * 1e-7, 0, 0),
+            -pad[0] - placement_error[0], pad[1] - placement_error[1])
+        self.set_parameters({
+            "SHOW_ORIGIN_LAT": int(round(origin.lat * 1e7)),
+            "SHOW_ORIGIN_LNG": int(round(origin.lng * 1e7)),
+            "SHOW_ORIENTATION": 0,
+        })
+        lead = 2 * self.get_parameter("MOT_SPOOL_TIME")
+        try:
+            self.start_subtest("Certified show, drone standing off its pad")
+            self.schedule_drone_show(20)
+            self.wait_armed(timeout=30)
+            self.wait_disarmed(timeout=150)
+            report = self.drone_show_liftoff_report()
+            if report["t_performing"] is None:
+                raise NotAchievedException("Unexpected stages after takeoff: %s" % str(report["stages_after_takeoff"]))
+            t0, t1 = report["t_takeoff"], report["t_performing"]
+            takeoff_clock = report["takeoff_clock"]
+            shrf = report["shrf"]
+            if not shrf or shrf[0][0] > t1:
+                raise NotAchievedException("The show reference was not tracked before the performance")
+            tracking_started = shrf[0][0]
+            self.progress("On the pad for %.2f s (lead %.2f s), clear of the pad %.2f s later" %
+                          (tracking_started - t0, lead, t1 - tracking_started))
+            if abs(tracking_started - t0 - lead) > 0.2:
+                raise NotAchievedException("Tracking started %.2f s after the takeoff, not %.2f s" %
+                                           (tracking_started - t0, lead))
+            # height: the estimate stays with the reference from the pad on
+            first = shrf[0]
+            climb = [r for r in shrf if r[0] <= t1 + 5]
+            worst = max(abs(r[3] - r[6]) for r in climb)
+            at_handover = min(shrf, key=lambda r: abs(r[0] - t1))
+            height_at_handover = at_handover[6] - first[6]
+            self.progress("Height error from the pad to 5 s into the performance: at most %.3f m; "
+                          "%.2f m above the pad at the handover" % (worst, height_at_handover))
+            # SITL keeps a vehicle on the ground until it moves 1 mm in one step, about
+            # 1.2 m/s: it leaves the pad late and fast, which costs most of this margin
+            if worst > 0.25:
+                raise NotAchievedException("Height %.3f m away from the show trajectory during the climb" % worst)
+            if height_at_handover < follow_alt - 0.03 or height_at_handover > follow_alt + 0.2:
+                raise NotAchievedException("Handover %.2f m above the pad, expected about %.2f m" %
+                                           (height_at_handover, follow_alt))
+            # the drone leaves the ground with the trajectory, not before it
+            sim_ground = [h for (t, h) in report["sim"] if t0 - 2 < t < t0][-1]
+            left_ground = next(t for (t, h) in report["sim"] if t > t0 and h - sim_ground > 0.05)
+            reference_left = next(r[0] for r in shrf if r[3] - first[3] > 0.05)
+            self.progress("Left the ground %.2f s after the trajectory did" % (left_ground - reference_left))
+            if left_ground - reference_left < -0.05 or left_ground - reference_left > 0.8:
+                raise NotAchievedException("Left the ground %.2f s away from the trajectory" %
+                                           (left_ground - reference_left))
+            # horizontal: holds where it stands below the follow altitude, then joins the trajectory
+            before = [r for r in shrf if r[0] < t1]
+            moved = max(math.hypot(r[4] - first[4], r[5] - first[5]) for r in before)
+            offset = math.hypot(first[1] - first[4], first[2] - first[5])
+            later = [r for r in shrf if t1 + 4 < r[0] < t1 + 8]
+            joined = max(math.hypot(r[1] - r[4], r[2] - r[5]) for r in later)
+            self.progress("Placement error %.3f m; moved %.3f m sideways before the handover; "
+                          "%.3f m from the trajectory 4 to 8 s after it" % (offset, moved, joined))
+            if offset < 0.05:
+                raise NotAchievedException("Placement error of %.3f m is too small to test with" % offset)
+            if moved > 0.02:
+                raise NotAchievedException("Moved %.3f m sideways below the follow altitude" % moved)
+            if joined > 0.1:
+                raise NotAchievedException("Still %.3f m from the trajectory after the handover" % joined)
+
+            self.start_subtest("Height estimate sinks on the pad: lifts off without a jump and hands over")
+            sink = 0.3
+            self.change_mode('STABILIZE')
+            self.schedule_drone_show(20)
+            self.wait_armed(timeout=30)
+            self.set_parameter("SIM_VICON_GLIT_Z", sink)
+            self.wait_disarmed(timeout=150)
+            self.set_parameter("SIM_VICON_GLIT_Z", 0)
+            report = self.drone_show_liftoff_report()
+            if report["t_performing"] is None:
+                raise NotAchievedException("Unexpected stages after takeoff: %s" % str(report["stages_after_takeoff"]))
+            t0, t1 = report["t_takeoff"], report["t_performing"]
+            self.progress("Takeoff stage lasted %.2f s" % (t1 - t0))
+            if t1 - t0 > lead + 2:
+                raise NotAchievedException("Takeoff stage lasted %.2f s" % (t1 - t0))
+            # The estimate stays 0.3 m low in flight, so the true height ends 0.3 m above the
+            # trajectory. It must get there as the offset fades, not in a jump at lift-off.
+            shrf, sim = report["shrf"], report["sim"]
+            sim_ground = [h for (t, h) in sim if t0 - 2 < t < t0][-1]
+            sim_times = [t for (t, h) in sim]
+            above = []
+            for r in shrf:
+                if r[0] > t1 + 6:
+                    break
+                true_height = sim[min(bisect.bisect_left(sim_times, r[0]), len(sim) - 1)][1] - sim_ground
+                above.append((true_height - (r[3] - shrf[0][3]), r[0] - shrf[0][0]))
+            worst, when = max(above)
+            self.progress("True height above the trajectory: at most %.3f m, %.1f s into the tracking" %
+                          (worst, when))
+            if worst > sink + 0.2:
+                raise NotAchievedException("Jumped to %.3f m above the trajectory" % worst)
+
+            self.start_subtest("Allowed to arm 1.5 s late: joins the show without a jump")
+            self.change_mode('STABILIZE')
+            start = self.schedule_drone_show(20, authorize=False)
+            self.authorize_drone_show_at(start + takeoff_clock + 1.5)
+            self.wait_armed(timeout=10)
+            self.wait_disarmed(timeout=150)
+            report = self.drone_show_liftoff_report()
+            late = report["takeoff_clock"] - takeoff_clock
+            if report["t_performing"] is None:
+                raise NotAchievedException("Unexpected stages after takeoff: %s" % str(report["stages_after_takeoff"]))
+            shrf, sim = report["shrf"], report["sim"]
+            gap = shrf[0][3] - shrf[0][6]
+            flying = [(t, h) for (t, h) in sim if shrf[0][0] <= t <= shrf[0][0] + 4]
+            # SIM2 is logged at 8 Hz: the climb rate over half a second
+            climb_rate = max((h1 - h0) / (t1 - t0) for (t0, h0), (t1, h1) in zip(flying, flying[4:]))
+            closed = next((r[0] - shrf[0][0] for r in shrf if abs(r[3] - r[6]) < 0.1), None)
+            self.progress("Took off %.2f s late, %.2f m below the trajectory; climbed at up to %.2f m/s "
+                          "and was within 0.1 m of it after %s s" %
+                          (late, gap, climb_rate, "%.1f" % closed if closed is not None else "more than 4"))
+            if late < 1.0 or late > 2.0:
+                raise NotAchievedException("Took off %.2f s late, the test asked for 1.5 s" % late)
+            if closed is None or closed > 4:
+                raise NotAchievedException("Did not join the trajectory")
+            if climb_rate > 2.5:
+                raise NotAchievedException("Climbed at %.2f m/s to catch up" % climb_rate)
+
+            self.start_subtest("Allowed to arm 3.5 s late: stays on the ground")
+            self.change_mode('STABILIZE')
+            start = self.schedule_drone_show(20, authorize=False)
+            self.authorize_drone_show_at(start + takeoff_clock + 3.5)
+            self.delay_sim_time(10)
+            if self.armed():
+                raise NotAchievedException("Armed for a takeoff 3.5 s late")
+
+            self.start_subtest("Too little thrust to lift off: stays in the takeoff stage")
+            self.change_mode('STABILIZE')
+            self.set_parameters({
+                "SIM_ENGINE_FAIL": 0b1111,
+                "SIM_ENGINE_MUL": 0.3,
+            })
+            self.schedule_drone_show(20)
+            self.wait_armed(timeout=30)
+            self.delay_sim_time(20)
+            self.change_mode('LAND')
+            self.wait_disarmed(timeout=60)
+            report = self.drone_show_liftoff_report()
+            if self.DRONE_SHOW_STAGE_PERFORMING in report["stages_after_takeoff"]:
+                raise NotAchievedException("Handed over without lifting off: %s" %
+                                           str(report["stages_after_takeoff"]))
+        finally:
+            os.remove(os.path.join("axio", "show.bin"))
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
     def tests1a(self):
         '''return list of all tests'''
         ret = super(AutoTestCopter, self).tests()  # about 5 mins and ~20 initial tests from autotest/vehicle_test_suite.py
@@ -14016,6 +14255,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.GPSViconSwitching,
              self.DroneShowTakeoffPadSink,
              self.DroneShowGdmb,
+             self.DroneShowFollowFromPad,
         ])
         return ret
 
