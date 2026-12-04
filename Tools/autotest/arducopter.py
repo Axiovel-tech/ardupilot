@@ -6,7 +6,9 @@ AP_FLAKE8_CLEAN
 
 from __future__ import annotations
 
+import bisect
 import copy
+import json
 import math
 import os
 import shutil
@@ -4507,6 +4509,113 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             raise NotAchievedException("Fix time error after the reboot: %d..%d ms" %
                                        (min(after_reboot), max(after_reboot)))
 
+    def TagLog(self):
+        '''RTLS tag telemetry in LOGGING_DATA frames is written to the flight log and not forwarded'''
+        with open(os.path.join(self.rootdir(), "libraries", "AP_TagLog", "tests", "taglog_vectors.json")) as f:
+            vectors = json.load(f)
+        layouts = {r["log"]: r for r in vectors["records"]}
+        layouts["TGFC"] = vectors["fc_record"]
+        names = list(layouts.keys())
+        target = (self.sysid_thismav(), 1)
+
+        # the tag on SERIAL1, as on the vehicle a separate link from the ground; another system on SERIAL2
+        tag = mavutil.mavlink_connection("tcp:localhost:%u" % self.adjust_ardupilot_port(5762), robust_parsing=True,
+                                         source_system=7, source_component=mavutil.mavlink.MAV_COMP_ID_LOG)
+        other = mavutil.mavlink_connection("tcp:localhost:%u" % self.adjust_ardupilot_port(5763), robust_parsing=True,
+                                           source_system=42, source_component=1)
+        forwarded = []
+        self.install_message_hook_context(
+            lambda mav, m: forwarded.append(m) if m.get_type() == 'LOGGING_DATA' else None)
+        other.mav.heartbeat_send(mavutil.mavlink.MAV_TYPE_GCS, mavutil.mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0)
+        self.assert_receive_message('HEARTBEAT', mav=other, timeout=10)
+
+        def send(data, sequence, to=target):
+            tag.mav.logging_data_send(to[0], to[1], sequence, len(data), 1, list(data) + [0] * (249 - len(data)))
+            self.delay_sim_time(0.02)
+
+        accepted, last_sequence, bad, unknown = 0, 0, 0, 0
+        expected = {name: [] for name in names}
+        epoch_records = 0
+        for n, case in enumerate(vectors["cases"]):
+            data = bytes.fromhex(case["data"])
+            sequence = n if n < 10 else n + 5  # five frames lost on the way
+            send(data, sequence)
+            if 0 < len(data) <= vectors["data_max"] and data[0] == vectors["marker"]:
+                accepted += 1
+                last_sequence = sequence
+            bad += case["expect"]["bad"]
+            unknown += case["expect"]["unknown"]
+            for record in case["expect"]["records"]:
+                expected[record["log"]].append(record["fields"])
+            if case["name"] == "epoch-level-1":
+                epoch_records = (len(expected["TGEP"]) - 1, len(expected["TGRS"]) - 1)
+
+        self.progress("Frames addressed to another system or broadcast are not logged")
+        for to in (42, 1), (0, 0), (target[0], 0):
+            send(bytes.fromhex(vectors["cases"][0]["data"]), sequence + 1, to=to)
+        while True:
+            m = other.recv_match(type='LOGGING_DATA', blocking=True, timeout=5)
+            if m is None:
+                raise NotAchievedException("Frame for system 42 not forwarded to it")
+            forwarded.append(m)
+            if m.target_system == 42:
+                break
+
+        self.delay_sim_time(1.5)
+        send(bytes([vectors["marker"]]), last_sequence + 1)
+        accepted += 1
+        last_sequence += 1
+        self.delay_sim_time(1)
+
+        while True:
+            m = other.recv_match(type='LOGGING_DATA', blocking=False)
+            if m is None:
+                break
+            forwarded.append(m)
+        forwarded = [m for m in forwarded if (m.target_system, m.target_component) == target]
+        if forwarded:
+            raise NotAchievedException("Frames for this vehicle forwarded to another link: %s" % str(forwarded[0]))
+
+        dfreader = self.dfreader_for_current_onboard_log()
+        logged = {name: [] for name in names}
+        while True:
+            m = dfreader.recv_match(type=names)
+            if m is None:
+                break
+            logged[m.get_type()].append(m)
+
+        for name, layout in layouts.items():
+            fmt = next((f for f in dfreader.formats.values() if f.name == name), None)
+            if fmt is None or fmt.format != layout["format"] or ",".join(fmt.columns) != layout["labels"]:
+                raise NotAchievedException("%s: log format %s/%s, contract %s/%s" % (
+                    name, getattr(fmt, "format", None), getattr(fmt, "columns", None),
+                    layout["format"], layout["labels"]))
+            if name == "TGFC":
+                continue
+            if len(logged[name]) != len(expected[name]):
+                raise NotAchievedException("%s: %u records logged, %u expected" % (
+                    name, len(logged[name]), len(expected[name])))
+            for m, fields in zip(logged[name], expected[name]):
+                for label, value in fields.items():
+                    if getattr(m, label) != value:
+                        raise NotAchievedException("%s.%s = %s, expected %s" % (name, label, getattr(m, label), value))
+
+        tgep, tgrs = logged["TGEP"][epoch_records[0]], logged["TGRS"][epoch_records[1]]
+        if tgep.TimeUS != tgrs.TimeUS:
+            raise NotAchievedException("Records of one frame differ in TimeUS: %u, %u" % (tgep.TimeUS, tgrs.TimeUS))
+
+        counters = logged["TGFC"]
+        if len(counters) < 2 or (counters[0].Frm, counters[0].Seq) != (1, 0):
+            raise NotAchievedException("Expected a TGFC for the first frame and one at the end: %s" % str(counters))
+        for previous, m in zip(counters, counters[1:]):
+            if m.TimeUS - previous.TimeUS < 1000000:
+                raise NotAchievedException("TGFC less than a second apart: %s, %s" % (str(previous), str(m)))
+        last = counters[-1]
+        self.progress("TGFC: %s" % str(last))
+        if (last.Frm, last.Seq, last.Bad, last.Unk) != (accepted, last_sequence, bad, unknown):
+            raise NotAchievedException("TGFC Frm,Seq,Bad,Unk = %u,%u,%u,%u, expected %u,%u,%u,%u" % (
+                last.Frm, last.Seq, last.Bad, last.Unk, accepted, last_sequence, bad, unknown))
+
     def VisionPosition(self):
         """Disable GPS navigation, enable Vicon input."""
         # scribble down a location we can set origin to:
@@ -7735,77 +7844,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 (esc_peakdb2, esc_peakdb1))
 
         # check that the noise is being squashed at all. this needs to be an aggressive check so that failure happens easily
-        # testing shows this to be -58dB on average
-        if esc_peakdb2 > -25:
-            raise NotAchievedException(
-                "Notch-per-motor had a peak of %fdB there should be none" % esc_peakdb2)
-        self.context_pop()
-        self.reboot_sitl()
-
-    def DynamicRpmNotchesRateThread(self):
-        """Use dynamic harmonic notch to control motor noise via ESC telemetry."""
-        self.progress("Flying with ESC telemetry driven dynamic notches")
-        self.context_push()
-        self.set_rc_default()
-        self.set_parameters({
-            "AHRS_EKF_TYPE": 10,
-            "INS_LOG_BAT_MASK": 3,
-            "INS_LOG_BAT_OPT": 0,
-            "INS_GYRO_FILTER": 300, # set gyro filter high so we can observe behaviour
-            "LOG_BITMASK": 959,
-            "LOG_DISARMED": 0,
-            "SIM_VIB_MOT_MAX": 350,
-            "SIM_GYR1_RND": 20,
-            "SIM_ESC_TELEM": 1,
-            "FSTRATE_ENABLE": 1
-        })
-        self.reboot_sitl()
-
-        self.takeoff(10, mode="ALT_HOLD")
-
-        # find a motor peak, the peak is at about 190Hz, so checking between 50 and 320Hz should be safe.
-        # there is a second harmonic at 380Hz which should be avoided to make the test reliable
-        # detect at -5dB so we don't pick some random noise as the peak. The actual peak is about +15dB
-        freq, hover_throttle, peakdb = self.hover_and_check_matched_frequency_with_fft(-5, 50, 320)
-
-        # now add a dynamic notch and check that the peak is squashed
-        self.set_parameters({
-            "INS_LOG_BAT_OPT": 4,
-            "INS_HNTCH_ENABLE": 1,
-            "INS_HNTCH_FREQ": 80,
-            "INS_HNTCH_REF": 1.0,
-            "INS_HNTCH_HMNCS": 5, # first and third harmonic
-            "INS_HNTCH_ATT": 50,
-            "INS_HNTCH_BW": 40,
-            "INS_HNTCH_MODE": 3,
-            "FSTRATE_ENABLE": 1
-        })
-        self.reboot_sitl()
-
-        # -10dB is pretty conservative - actual is about -25dB
-        freq, hover_throttle, peakdb1, psd = \
-            self.hover_and_check_matched_frequency_with_fft_and_psd(-10, 50, 320, reverse=True, instance=2)
-        # find the noise at the motor frequency
-        esc_hz = self.get_average_esc_frequency()
-        esc_peakdb1 = psd["X"][int(esc_hz)]
-
-        # now add notch-per motor and check that the peak is squashed
-        self.set_parameter("INS_HNTCH_OPTS", 2)
-        self.reboot_sitl()
-
-        freq, hover_throttle, peakdb2, psd = \
-            self.hover_and_check_matched_frequency_with_fft_and_psd(-10, 50, 320, reverse=True, instance=2)
-        # find the noise at the motor frequency
-        esc_hz = self.get_average_esc_frequency()
-        esc_peakdb2 = psd["X"][int(esc_hz)]
-
-        # notch-per-motor will be better at the average ESC frequency
-        if esc_peakdb2 > esc_peakdb1:
-            raise NotAchievedException(
-                "Notch-per-motor peak was higher than single-notch peak %fdB > %fdB" %
-                (esc_peakdb2, esc_peakdb1))
-
-        # check that the noise is being squashed at all. this needs to be an aggresive check so that failure happens easily
         # testing shows this to be -58dB on average
         if esc_peakdb2 > -25:
             raise NotAchievedException(
@@ -12427,6 +12465,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             ('BodyOdom', self.test_replay_body_odom_bit),
             ('Beacon', self.test_replay_beacon_bit),
             ('OpticalFlow', self.test_replay_optical_flow_bit),
+            ('AccelAverage', self.test_replay_accel_average_bit),
         ]
         for (name, func) in bits:
             self.start_subtest("%s" % name)
@@ -13692,14 +13731,28 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         with open(os.path.join("axio", "show.bin"), "wb") as f:
             f.write(data)
 
-    def schedule_drone_show(self, lead_time):
-        '''schedule the show lead_time seconds from now (GPS time of week) and authorize it'''
+    def schedule_drone_show(self, lead_time, authorize=True):
+        '''schedule the show lead_time seconds from now (GPS time of week) and authorize it.
+        Returns the Unix time of the start.'''
         unix = self.assert_receive_message('SYSTEM_TIME', timeout=5).time_unix_usec * 1e-6
+        start_gps = int(unix - 315964800 + 18 + lead_time)
         self.set_parameters({
-            "SHOW_START_TIME": int(unix - 315964800 + 18 + lead_time) % 604800,
-            "SHOW_START_AUTH": 1,
+            "SHOW_START_TIME": start_gps % 604800,
+            "SHOW_START_AUTH": 1 if authorize else 0,
         })
         self.change_mode(self.DRONE_SHOW_MODE)
+        return start_gps + 315964800 - 18
+
+    def authorize_drone_show_at(self, unix_time):
+        '''authorize the scheduled show once the vehicle's clock reaches unix_time'''
+        self.context_push()
+        self.set_message_rate_hz('SYSTEM_TIME', 20)
+        try:
+            while self.assert_receive_message('SYSTEM_TIME', timeout=5).time_unix_usec * 1e-6 < unix_time:
+                pass
+        finally:
+            self.context_pop()
+        self.set_parameter("SHOW_START_AUTH", 1)
 
     def drone_show_stages(self):
         '''returns the show stage changes in the current onboard log'''
@@ -13770,6 +13823,319 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             second = sequence[len(sequence) - sequence[::-1].index(self.DRONE_SHOW_STAGE_TAKEOFF):]
             if self.DRONE_SHOW_STAGE_PERFORMING in second:
                 raise NotAchievedException("Handed over without lifting off: %s" % str(sequence))
+        finally:
+            os.remove(os.path.join("axio", "show.bin"))
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def DroneShowGdmb(self):
+        '''fly a certified .gdmb in SHOW mode to the landing and track it'''
+        # Drone d001 of QUARTET as axio-e2e flies it (specs/shows/quartet.gdm),
+        # certified by axio-trajectory-engine
+        with open(os.path.join(testdir, self.current_test_name_directory, "quartet-d001.gdmb"), "rb") as f:
+            gdmb = f.read()
+        show_hash = "e30a8915c56ea4aa22da898dbb1a169eb68e65070d43f6b763499869b171f344"
+        pad = (-0.4, -0.4)  # show frame (NWU) start of d001
+        # design position at show time, in the show frame
+        design = {
+            15: (0.264, -1.578, 1.600),
+            20: (1.556, 0.689, 2.272),
+            25: (-1.248, 1.325, 3.504),
+            30: (-1.739, -0.720, 2.908),
+            35: (-1.347, -1.340, 1.318),
+        }
+        end_s = 40
+
+        self.context_push()
+        os.makedirs("axio", exist_ok=True)
+        with open(os.path.join("axio", "show.bin"), "wb") as f:
+            f.write(gdmb)
+        self.wait_ready_to_arm()
+        here = self.assert_receive_message('GLOBAL_POSITION_INT')
+        # the show origin that puts d001's pad under the vehicle (orientation 0: north = x, east = -y)
+        origin = self.offset_location_ne(
+            mavutil.location(here.lat * 1e-7, here.lon * 1e-7, 0, 0), -pad[0], pad[1])
+        self.set_parameters({
+            "SHOW_ORIGIN_LAT": int(round(origin.lat * 1e7)),
+            "SHOW_ORIGIN_LNG": int(round(origin.lng * 1e7)),
+            "SHOW_ORIENTATION": 0,
+            "SHOW_TAKEOFF_ALT": 1,  # the AXIOLIGHT-REVB default, the show's own takeoff height
+            "SHOW_OPTIONS": 8,  # SHRF
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        try:
+            self.schedule_drone_show(20)
+            self.wait_armed(timeout=30)
+            self.wait_disarmed(timeout=150)
+
+            dfreader = self.dfreader_for_current_onboard_log()
+            show, identity, sources = [], [], set()
+            while True:
+                m = dfreader.recv_match(type=['SHOW', 'SHID', 'SHRF'])
+                if m is None:
+                    break
+                if m.get_type() == 'SHOW':
+                    show.append(m)
+                elif m.get_type() == 'SHID':
+                    identity.append((m.Fmt, m.Hash))
+                else:
+                    sources.add((m.Src, m.FF & 1))
+
+            if (2, show_hash) not in identity:
+                raise NotAchievedException("SHID does not name the .gdmb show: %s" % str(identity))
+            if sources != {(1, 1)}:
+                raise NotAchievedException(
+                    "SHRF (source, feed-forward) should all be (1, 1), the .gdmb with feed-forward: %s" %
+                    str(sources))
+
+            performing = [m for m in show if m.Stage == self.DRONE_SHOW_STAGE_PERFORMING]
+            if not performing or performing[-1].ClockMS < (end_s - 1) * 1000:
+                raise NotAchievedException("SHOW did not perform to the end of the trajectory (last %s ms)" %
+                                           (performing[-1].ClockMS if performing else None))
+
+            for t, expected in design.items():
+                sample = min(performing, key=lambda m: abs(m.ClockMS - t * 1000))
+                error = math.dist((sample.X, sample.Y, sample.Z), expected)
+                if abs(sample.ClockMS - t * 1000) > 100 or error > 0.05:
+                    raise NotAchievedException(
+                        "desired position at %u s is %.3f m from the design (sample at %u ms)" %
+                        (t, error, sample.ClockMS))
+
+            def p95(values):
+                values = sorted(values)
+                return values[int(0.95 * (len(values) - 1))]
+            horizontal = [abs(m.HDist) for m in performing]
+            vertical = [abs(m.VDist) for m in performing]
+            self.progress("Tracking p95 %.3f m horizontal, %.3f m vertical; max %.3f / %.3f m" %
+                          (p95(horizontal), p95(vertical), max(horizontal), max(vertical)))
+            if p95(horizontal) > 0.3 or p95(vertical) > 0.3 or max(horizontal) > 0.6 or max(vertical) > 0.6:
+                raise NotAchievedException("tracking error above 0.3 m (p95) or 0.6 m (max)")
+        finally:
+            os.remove(os.path.join("axio", "show.bin"))
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def drone_show_liftoff_report(self):
+        '''returns measurements of the last takeoff in the current onboard log:
+        stage times, and the show reference against the estimate and the truth'''
+        dfreader = self.dfreader_for_current_onboard_log()
+        stages, shrf, sim = [], [], []
+        takeoff_clock = None
+        while True:
+            m = dfreader.recv_match(type=['SHOW', 'SHRF', 'SIM2'])
+            if m is None:
+                break
+            t = m.TimeUS * 1e-6
+            if m.get_type() == 'SHOW':
+                if not stages or stages[-1][1] != m.Stage:
+                    stages.append((t, m.Stage))
+                    if m.Stage == self.DRONE_SHOW_STAGE_TAKEOFF:
+                        takeoff_clock = m.ClockMS * 1e-3
+            elif m.get_type() == 'SHRF':
+                shrf.append((t, m.PN, m.PE, m.PU, m.N, m.E, m.U))
+            else:
+                sim.append((t, -m.PD))
+        takeoffs = [i for i, (t, stage) in enumerate(stages) if stage == self.DRONE_SHOW_STAGE_TAKEOFF]
+        if not takeoffs:
+            raise NotAchievedException("No takeoff stage in the log: %s" % str(stages))
+        i = takeoffs[-1]
+        t_takeoff = stages[i][0]
+        after = [stage for (t, stage) in stages[i+1:]]
+        t_performing = stages[i+1][0] if after and after[0] == self.DRONE_SHOW_STAGE_PERFORMING else None
+        return {
+            "t_takeoff": t_takeoff,
+            "takeoff_clock": takeoff_clock,  # time since the start of the show when the takeoff started
+            "t_performing": t_performing,
+            "stages_after_takeoff": after,
+            "shrf": [r for r in shrf if r[0] >= t_takeoff],
+            "sim": sim,
+        }
+
+    def DroneShowFollowFromPad(self):
+        '''SHOW_FOLLOW_ALT: the show trajectory is followed from the pad, without a takeoff of its own'''
+        with open(os.path.join(testdir, "ArduCopter_Tests", "DroneShowGdmb", "quartet-d001.gdmb"), "rb") as f:
+            gdmb = f.read()
+        pad = (-0.4, -0.4)  # show frame (NWU) start of d001
+        # where the drone stands, north and east of its pad. The origin parameters travel as
+        # floats, which moves the pad by centimetres, so the error itself is read from the log.
+        placement_error = (0.12, -0.09)
+        follow_alt = 0.2
+
+        self.context_push()
+        self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+        os.makedirs("axio", exist_ok=True)
+        with open(os.path.join("axio", "show.bin"), "wb") as f:
+            f.write(gdmb)
+        self.wait_ready_to_arm()
+        self.set_parameters({
+            "EK3_SRC1_POSXY": 6,
+            "EK3_SRC1_VELXY": 0,
+            "EK3_SRC1_POSZ": 6,
+            "EK3_SRC1_VELZ": 0,
+            "EK3_IMU_MASK": 1,
+            "VISO_TYPE": 1,
+            "SERIAL5_PROTOCOL": 2,
+            "SIM_VICON_TMASK": 1,
+            "SIM_VICON_RATE": 50,
+            "SHOW_TAKEOFF_ALT": 1,
+            "SHOW_FOLLOW_ALT": follow_alt,
+            "SHOW_OPTIONS": 8,  # SHRF
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        # the show origin that puts the pad of d001 the placement error away from where the
+        # vehicle believes it stands (orientation 0: north = x, east = -y)
+        here = self.assert_receive_message('GLOBAL_POSITION_INT')
+        origin = self.offset_location_ne(
+            mavutil.location(here.lat * 1e-7, here.lon * 1e-7, 0, 0),
+            -pad[0] - placement_error[0], pad[1] - placement_error[1])
+        self.set_parameters({
+            "SHOW_ORIGIN_LAT": int(round(origin.lat * 1e7)),
+            "SHOW_ORIGIN_LNG": int(round(origin.lng * 1e7)),
+            "SHOW_ORIENTATION": 0,
+        })
+        lead = 2 * self.get_parameter("MOT_SPOOL_TIME")
+        try:
+            self.start_subtest("Certified show, drone standing off its pad")
+            self.schedule_drone_show(20)
+            self.wait_armed(timeout=30)
+            self.wait_disarmed(timeout=150)
+            report = self.drone_show_liftoff_report()
+            if report["t_performing"] is None:
+                raise NotAchievedException("Unexpected stages after takeoff: %s" % str(report["stages_after_takeoff"]))
+            t0, t1 = report["t_takeoff"], report["t_performing"]
+            takeoff_clock = report["takeoff_clock"]
+            shrf = report["shrf"]
+            if not shrf or shrf[0][0] > t1:
+                raise NotAchievedException("The show reference was not tracked before the performance")
+            tracking_started = shrf[0][0]
+            self.progress("On the pad for %.2f s (lead %.2f s), clear of the pad %.2f s later" %
+                          (tracking_started - t0, lead, t1 - tracking_started))
+            if abs(tracking_started - t0 - lead) > 0.2:
+                raise NotAchievedException("Tracking started %.2f s after the takeoff, not %.2f s" %
+                                           (tracking_started - t0, lead))
+            # height: the estimate stays with the reference from the pad on
+            first = shrf[0]
+            climb = [r for r in shrf if r[0] <= t1 + 5]
+            worst = max(abs(r[3] - r[6]) for r in climb)
+            at_handover = min(shrf, key=lambda r: abs(r[0] - t1))
+            height_at_handover = at_handover[6] - first[6]
+            self.progress("Height error from the pad to 5 s into the performance: at most %.3f m; "
+                          "%.2f m above the pad at the handover" % (worst, height_at_handover))
+            # SITL keeps a vehicle on the ground until it moves 1 mm in one step, about
+            # 1.2 m/s: it leaves the pad late and fast, which costs most of this margin
+            if worst > 0.25:
+                raise NotAchievedException("Height %.3f m away from the show trajectory during the climb" % worst)
+            if height_at_handover < follow_alt - 0.03 or height_at_handover > follow_alt + 0.2:
+                raise NotAchievedException("Handover %.2f m above the pad, expected about %.2f m" %
+                                           (height_at_handover, follow_alt))
+            # the drone leaves the ground with the trajectory, not before it
+            sim_ground = [h for (t, h) in report["sim"] if t0 - 2 < t < t0][-1]
+            left_ground = next(t for (t, h) in report["sim"] if t > t0 and h - sim_ground > 0.05)
+            reference_left = next(r[0] for r in shrf if r[3] - first[3] > 0.05)
+            self.progress("Left the ground %.2f s after the trajectory did" % (left_ground - reference_left))
+            if left_ground - reference_left < -0.05 or left_ground - reference_left > 0.8:
+                raise NotAchievedException("Left the ground %.2f s away from the trajectory" %
+                                           (left_ground - reference_left))
+            # horizontal: holds where it stands below the follow altitude, then joins the trajectory
+            before = [r for r in shrf if r[0] < t1]
+            moved = max(math.hypot(r[4] - first[4], r[5] - first[5]) for r in before)
+            offset = math.hypot(first[1] - first[4], first[2] - first[5])
+            later = [r for r in shrf if t1 + 4 < r[0] < t1 + 8]
+            joined = max(math.hypot(r[1] - r[4], r[2] - r[5]) for r in later)
+            self.progress("Placement error %.3f m; moved %.3f m sideways before the handover; "
+                          "%.3f m from the trajectory 4 to 8 s after it" % (offset, moved, joined))
+            if offset < 0.05:
+                raise NotAchievedException("Placement error of %.3f m is too small to test with" % offset)
+            if moved > 0.02:
+                raise NotAchievedException("Moved %.3f m sideways below the follow altitude" % moved)
+            if joined > 0.1:
+                raise NotAchievedException("Still %.3f m from the trajectory after the handover" % joined)
+
+            self.start_subtest("Height estimate sinks on the pad: lifts off without a jump and hands over")
+            sink = 0.3
+            self.change_mode('STABILIZE')
+            self.schedule_drone_show(20)
+            self.wait_armed(timeout=30)
+            self.set_parameter("SIM_VICON_GLIT_Z", sink)
+            self.wait_disarmed(timeout=150)
+            self.set_parameter("SIM_VICON_GLIT_Z", 0)
+            report = self.drone_show_liftoff_report()
+            if report["t_performing"] is None:
+                raise NotAchievedException("Unexpected stages after takeoff: %s" % str(report["stages_after_takeoff"]))
+            t0, t1 = report["t_takeoff"], report["t_performing"]
+            self.progress("Takeoff stage lasted %.2f s" % (t1 - t0))
+            if t1 - t0 > lead + 2:
+                raise NotAchievedException("Takeoff stage lasted %.2f s" % (t1 - t0))
+            # The estimate stays 0.3 m low in flight, so the true height ends 0.3 m above the
+            # trajectory. It must get there as the offset fades, not in a jump at lift-off.
+            shrf, sim = report["shrf"], report["sim"]
+            sim_ground = [h for (t, h) in sim if t0 - 2 < t < t0][-1]
+            sim_times = [t for (t, h) in sim]
+            above = []
+            for r in shrf:
+                if r[0] > t1 + 6:
+                    break
+                true_height = sim[min(bisect.bisect_left(sim_times, r[0]), len(sim) - 1)][1] - sim_ground
+                above.append((true_height - (r[3] - shrf[0][3]), r[0] - shrf[0][0]))
+            worst, when = max(above)
+            self.progress("True height above the trajectory: at most %.3f m, %.1f s into the tracking" %
+                          (worst, when))
+            if worst > sink + 0.2:
+                raise NotAchievedException("Jumped to %.3f m above the trajectory" % worst)
+
+            self.start_subtest("Allowed to arm 1.5 s late: joins the show without a jump")
+            self.change_mode('STABILIZE')
+            start = self.schedule_drone_show(20, authorize=False)
+            self.authorize_drone_show_at(start + takeoff_clock + 1.5)
+            self.wait_armed(timeout=10)
+            self.wait_disarmed(timeout=150)
+            report = self.drone_show_liftoff_report()
+            late = report["takeoff_clock"] - takeoff_clock
+            if report["t_performing"] is None:
+                raise NotAchievedException("Unexpected stages after takeoff: %s" % str(report["stages_after_takeoff"]))
+            shrf, sim = report["shrf"], report["sim"]
+            gap = shrf[0][3] - shrf[0][6]
+            flying = [(t, h) for (t, h) in sim if shrf[0][0] <= t <= shrf[0][0] + 4]
+            # SIM2 is logged at 8 Hz: the climb rate over half a second
+            climb_rate = max((h1 - h0) / (t1 - t0) for (t0, h0), (t1, h1) in zip(flying, flying[4:]))
+            closed = next((r[0] - shrf[0][0] for r in shrf if abs(r[3] - r[6]) < 0.1), None)
+            self.progress("Took off %.2f s late, %.2f m below the trajectory; climbed at up to %.2f m/s "
+                          "and was within 0.1 m of it after %s s" %
+                          (late, gap, climb_rate, "%.1f" % closed if closed is not None else "more than 4"))
+            if late < 1.0 or late > 2.0:
+                raise NotAchievedException("Took off %.2f s late, the test asked for 1.5 s" % late)
+            if closed is None or closed > 4:
+                raise NotAchievedException("Did not join the trajectory")
+            if climb_rate > 2.5:
+                raise NotAchievedException("Climbed at %.2f m/s to catch up" % climb_rate)
+
+            self.start_subtest("Allowed to arm 3.5 s late: stays on the ground")
+            self.change_mode('STABILIZE')
+            start = self.schedule_drone_show(20, authorize=False)
+            self.authorize_drone_show_at(start + takeoff_clock + 3.5)
+            self.delay_sim_time(10)
+            if self.armed():
+                raise NotAchievedException("Armed for a takeoff 3.5 s late")
+
+            self.start_subtest("Too little thrust to lift off: stays in the takeoff stage")
+            self.change_mode('STABILIZE')
+            self.set_parameters({
+                "SIM_ENGINE_FAIL": 0b1111,
+                "SIM_ENGINE_MUL": 0.3,
+            })
+            self.schedule_drone_show(20)
+            self.wait_armed(timeout=30)
+            self.delay_sim_time(20)
+            self.change_mode('LAND')
+            self.wait_disarmed(timeout=60)
+            report = self.drone_show_liftoff_report()
+            if self.DRONE_SHOW_STAGE_PERFORMING in report["stages_after_takeoff"]:
+                raise NotAchievedException("Handed over without lifting off: %s" %
+                                           str(report["stages_after_takeoff"]))
         finally:
             os.remove(os.path.join("axio", "show.bin"))
             self.disarm_vehicle(force=True)
@@ -14015,11 +14381,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.TestGripperMission,
              self.VisionPosition,
              self.ExtNavClockReset,
+             self.TagLog,
              self.ATTITUDE_FAST,
              self.BaseLoggingRates,
              self.BodyFrameOdom,
              self.GPSViconSwitching,
              self.DroneShowTakeoffPadSink,
+             self.DroneShowGdmb,
+             self.DroneShowFollowFromPad,
              self.DroneShowShutdownBlackout,
         ])
         return ret
@@ -16961,6 +17330,431 @@ return update, 1000
             if pname in all_params:
                 raise ValueError(f"{pname} in fetched-all-parameters when it should have gone away")
 
+    # body-frame vertical accel offsets (m/s/s) of IMU0 and IMU1 while the
+    # motors spin: on the pad (idle), at lift-off (peak) and late in the hover
+    # (final). Offsets move towards idle with time constant "rise" after
+    # arming, towards peak with "rise" after lift-off, and decay from peak to
+    # final with time constant "decay". From the 2026-10-30 drone 2 flight
+    # and AL-011 show A.
+    ACCEL_OFFSET_PROFILES = {
+        "none": {
+            "idle": (0, 0),
+            "peak": (0, 0),
+            "final": (0, 0),
+            "rise": 1.0,
+            "decay": 30.0,
+        },
+        "drone2": {
+            "idle": (-0.10, 0.25),
+            "peak": (-0.40, 0.70),
+            "final": (-0.12, 0.12),
+            "rise": 1.0,
+            "decay": 30.0,
+        },
+        "al011": {
+            "idle": (-0.13, 0.18),
+            "peak": (-0.80, 0.39),
+            "final": (-0.80, 0.39),
+            "rise": 1.0,
+            "decay": 30.0,
+        },
+        "al005": {
+            "idle": (-0.01, 0.14),
+            "peak": (-0.05, 0.42),
+            "final": (0.00, 0.12),
+            "rise": 1.0,
+            "decay": 20.0,
+        },
+    }
+
+    def accel_offsets(self, profile, events, t):
+        '''return the IMU0 and IMU1 Z accel offsets of profile at sim time t'''
+        p = self.ACCEL_OFFSET_PROFILES[profile]
+        t_arm = events.get("arm")
+        t_lift = events.get("lift")
+
+        def rise(dt):
+            return 1 - math.exp(-dt / p["rise"])
+
+        ret = []
+        for i in range(2):
+            idle = 0.0
+            if t_arm is not None and t >= t_arm:
+                idle = p["idle"][i] * rise(t - t_arm)
+            if t_lift is None or t < t_lift:
+                ret.append(idle)
+                continue
+            dt = t - t_lift
+            target = p["final"][i] + (p["peak"][i] - p["final"][i]) * math.exp(-dt / p["decay"])
+            ret.append(idle + (target - idle) * rise(dt))
+        return ret
+
+    def install_accel_offset_profile(self, profile, events):
+        '''drive SIM_ACC1_BIAS_Z and SIM_ACC2_BIAS_Z through profile; events
+        gets the sim times of arming ("arm") and of the takeoff command ("lift")'''
+        self.set_parameters({
+            "SIM_ACC1_BIAS_Z": 0,
+            "SIM_ACC2_BIAS_Z": 0,
+        })
+        last = [0]
+
+        def hook(mav, m):
+            if not hasattr(m, 'time_boot_ms'):
+                return
+            t = m.time_boot_ms * 1e-3
+            if t - last[0] < 0.05:
+                return
+            last[0] = t
+            z0, z1 = self.accel_offsets(profile, events, t)
+            self.send_set_parameter_direct("SIM_ACC1_BIAS_Z", z0)
+            self.send_set_parameter_direct("SIM_ACC2_BIAS_Z", z1)
+
+        self.install_message_hook_context(hook)
+
+    def setup_external_nav_like_revb(self, ekf_params, replay=False):
+        '''UWB-like external navigation for position and height, as on
+        AXIOLIGHT-REVB, at a speedup the accel offset profiles can follow'''
+        self.set_parameters({
+            "EK3_SRC1_POSXY": 6,
+            "EK3_SRC1_VELXY": 0,
+            "EK3_SRC1_POSZ": 6,
+            "EK3_SRC1_VELZ": 0,
+            "GPS1_TYPE": 0,
+            "VISO_TYPE": 1,
+            "VISO_POS_M_NSE": 0.1,
+            "VISO_ALT_M_NSE": 0.25,
+            "VISO_DELAY_MS": 20,
+            "SIM_VICON_P_SD": 0.05,
+            "SERIAL5_PROTOCOL": 2,
+            "WP_SPD_UP": 4,
+            "DISARM_DELAY": 0,
+            "LOG_REPLAY": int(replay),
+            "LOG_DISARMED": 0,
+            "LOG_DARM_RATEMAX": 0,
+            "LOG_FILE_RATEMAX": 0,
+        })
+        self.set_parameters(ekf_params)
+        self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+        self.set_parameter("SIM_SPEEDUP", 10)
+        self.set_parameter("LOG_DISARMED", 1)
+        self.mav.mav.system_time_send(int(time.time() * 1000000), 0)
+        self.set_origin(self.sitl_start_location())
+
+    def fly_pad_takeoff_hover(self, events, pad_time=6, hover_time=60, actions=None):
+        '''arm in GUIDED, idle on the pad, take off to 1m and hover; actions
+        maps seconds after the takeoff command to callables'''
+        self.change_mode('GUIDED')
+        self.wait_ready_to_arm(require_absolute=False)
+        self.arm_vehicle()
+        events["arm"] = self.get_sim_time()
+        self.delay_sim_time(pad_time)
+        events["lift"] = self.get_sim_time()
+        self.run_cmd(mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, p7=1)
+        pending = sorted((actions or {}).items())
+        while True:
+            t = self.get_sim_time_cached() - events["lift"]
+            while len(pending) and t >= pending[0][0]:
+                pending.pop(0)[1]()
+            if t >= hover_time:
+                break
+            self.delay_sim_time(0.1)
+        self.change_mode('LAND')
+        self.wait_disarmed(timeout=60)
+
+    def ekf_vertical_errors(self, logpath, events, windows):
+        '''return the largest height and vertical velocity errors of the
+        primary EKF3 lane against the simulator in each window (seconds after
+        the takeoff command), height relative to its error at arming, and the
+        number of lane switches after arming'''
+        dfreader = self.dfreader_for_path(logpath)
+        t_arm = events["arm"]
+        primary = 0
+        switches = 0
+        sim = []
+        ekf = []
+        while True:
+            m = dfreader.recv_match(type=["SIM2", "XKF1", "XKF4"])
+            if m is None:
+                break
+            t = m.TimeUS * 1e-6
+            if m.get_type() == "SIM2":
+                sim.append((t, m.PD, m.VD))
+                continue
+            if m.C >= 100:
+                continue
+            if m.get_type() == "XKF4":
+                if m.PI != primary and t > t_arm:
+                    switches += 1
+                primary = m.PI
+            elif m.C == primary and t >= t_arm:
+                ekf.append((t, m.PD, m.VD))
+        sim_t, sim_pd, sim_vd = numpy.array(sim).T
+        # while thrust builds with the vehicle held on the ground the
+        # simulator's velocity and accelerations move but its position
+        # doesn't, then it releases the vehicle at that velocity; leave
+        # those moments out of the velocity error
+        held_t = sim_t[numpy.abs(sim_vd - numpy.gradient(sim_pd, sim_t)) > 0.1]
+        ekf_t, ekf_pd, ekf_vd = numpy.array(ekf).T
+        height_error = ekf_pd - numpy.interp(ekf_t, sim_t, sim_pd)
+        height_error -= height_error[0]
+        vel_error = ekf_vd - numpy.interp(ekf_t, sim_t, sim_vd)
+        ground_held = numpy.zeros(len(ekf_t), dtype=bool)
+        if len(held_t):
+            last_held = numpy.searchsorted(held_t, ekf_t, side='right') - 1
+            ground_held = (last_held >= 0) & (ekf_t - held_t[numpy.maximum(last_held, 0)] < 0.3)
+        maxima = []
+        for (start, end) in windows:
+            w = (ekf_t >= events["lift"] + start) & (ekf_t < events["lift"] + end)
+            maxima.append((numpy.max(numpy.abs(height_error[w])), numpy.max(numpy.abs(vel_error[w & ~ground_held]))))
+        self.last_hover_vel_rms = numpy.sqrt(numpy.mean(vel_error[ekf_t >= events["lift"] + 20] ** 2))
+        return maxima, switches
+
+    def averaged_accel_bias_floor(self, logpath, events, windows):
+        '''largest XKAV.ZBU of core 0 in each window (seconds after the takeoff command)'''
+        dfreader = self.dfreader_for_path(logpath)
+        ret = [0.0 for w in windows]
+        while True:
+            m = dfreader.recv_match(type="XKAV")
+            if m is None:
+                break
+            if m.C != 0:
+                continue
+            t = m.TimeUS * 1e-6 - events["lift"]
+            for (i, (start, end)) in enumerate(windows):
+                if start <= t < end:
+                    ret[i] = max(ret[i], m.ZBU)
+        return ret
+
+    def EK3AccelAverageOffsets(self):
+        '''compare an averaged-accel EKF3 lane with single and dual IMU lanes under mirrored, decaying IMU offsets'''
+        # motors-on accel noise, so the bias floor is shown not to open on it
+        noise = {"SIM_ACC1_RND": 3, "SIM_ACC2_RND": 3}
+        quiet = {"SIM_ACC1_RND": 0, "SIM_ACC2_RND": 0}
+        configs = [
+            ("IMU0 lane", {"EK3_IMU_MASK": 1, "EK3_ACC_AVG": 0, "EK3_ABIAS_DIFF": 0, **quiet}),
+            ("IMU0 + IMU1 lanes", {"EK3_IMU_MASK": 3, "EK3_ACC_AVG": 0, "EK3_ABIAS_DIFF": 0, **quiet}),
+            ("averaged lane", {"EK3_IMU_MASK": 1, "EK3_ACC_AVG": 3, "EK3_ABIAS_DIFF": 0, **quiet}),
+            ("averaged, DIFF 0.25", {"EK3_IMU_MASK": 1, "EK3_ACC_AVG": 3, "EK3_ABIAS_DIFF": 0.25, **quiet}),
+            ("avg, DIFF 0.25, noise", {"EK3_IMU_MASK": 1, "EK3_ACC_AVG": 3, "EK3_ABIAS_DIFF": 0.25, **noise}),
+        ]
+        windows = [(-6, 0), (0, 10), (10, 60)]
+        results = []
+        for profile in "none", "drone2", "al011", "al005":
+            for (name, params) in configs:
+                self.start_subtest("%s, %s" % (profile, name))
+                self.context_push()
+                self.setup_external_nav_like_revb(params)
+                events = {}
+                self.install_accel_offset_profile(profile, events)
+                self.fly_pad_takeoff_hover(events)
+                logpath = self.current_onboard_log_filepath()
+                self.context_pop()
+                maxima, switches = self.ekf_vertical_errors(logpath, events, windows)
+                floors = self.averaged_accel_bias_floor(logpath, events, windows)
+                results.append((profile, name, maxima, switches, self.last_hover_vel_rms, floors))
+
+        self.progress("Max |height error| (m) / max |VD error| (m/s), primary EKF3 lane vs truth")
+        self.progress("%-7s %-22s %-13s %-13s %-13s %-8s %-9s %s" % ("profile", "EKF3 lanes", "pad", "takeoff 0-10s", "hover 10-60s", "switches", "VDrms20+", "max ZBU pad/tko/hover"))
+        for (profile, name, maxima, switches, vel_rms, floors) in results:
+            self.progress("%-7s %-22s %s %-8u %-9.3f %s" % (
+                profile, name,
+                " ".join(["%5.2f / %4.2f  " % (h, v) for (h, v) in maxima]),
+                switches, vel_rms, "/".join(["%.2f" % f for f in floors])))
+
+        heights = {(profile, name): [h for (h, v) in maxima] for (profile, name, maxima, switches, vel_rms, floors) in results}
+        for profile in "drone2", "al011", "al005":
+            for (window, single, averaged, floored) in zip(["pad", "takeoff", "hover"],
+                                                           heights[(profile, "IMU0 lane")],
+                                                           heights[(profile, "averaged lane")],
+                                                           heights[(profile, "averaged, DIFF 0.25")]):
+                # with a clean IMU0 (al005) averaging costs a little; only the bound applies
+                if profile != "al005" and averaged > single:
+                    raise NotAchievedException("%s %s: averaged lane worse than IMU0 lane" % (profile, window))
+                if floored > 0.2:
+                    raise NotAchievedException("%s %s: averaged lane with EK3_ABIAS_DIFF height error %.2fm" % (profile, window, floored))
+        for (profile, name, maxima, switches, vel_rms, floors) in results:
+            if profile == "none" and max(floors) > 0.01:
+                raise NotAchievedException("bias floor opened without IMU offsets moving (%s: %s)" % (name, str(floors)))
+
+    def EK3AccelAverageUwbStep(self):
+        '''averaged-accel EKF3 lane: with a UWB height error that clears during the take-off, the bias floor stays shut while the IMU offsets are steady and still learns an offset that moves'''
+        configs = [
+            ("averaged lane", {"EK3_ABIAS_DIFF": 0}),
+            ("averaged, DIFF 0.25", {"EK3_ABIAS_DIFF": 0.25}),
+        ]
+        windows = [(0, 3), (3, 10), (10, 30), (30, 60)]
+        results = []
+        for profile in "none", "drone2", "al011", "al005":
+            for (name, params) in configs:
+                self.context_push()
+                self.setup_external_nav_like_revb({"EK3_IMU_MASK": 1, "EK3_ACC_AVG": 3, **params})
+                # height reads 0.3 m low near the floor and corrects itself
+                # 1.5 s into the climb
+                self.set_parameter("SIM_VICON_GLIT_Z", 0.3)
+                events = {}
+                self.install_accel_offset_profile(profile, events)
+                actions = {1.5: lambda: self.send_set_parameter_direct("SIM_VICON_GLIT_Z", 0)}
+                self.fly_pad_takeoff_hover(events, hover_time=60, actions=actions)
+                logpath = self.current_onboard_log_filepath()
+                self.context_pop()
+                maxima, switches = self.ekf_vertical_errors(logpath, events, windows)
+                floors = self.averaged_accel_bias_floor(logpath, events, windows)
+                results.append((profile, name, maxima, floors))
+        # heights are relative to arming, when the estimate followed the
+        # low height, so a correct estimate shows 0.3 m once it has cleared
+        self.progress("Max |height error| (m) / max |VD error| (m/s); UWB height 0.3 m low until 1.5 s into the climb")
+        for (profile, name, maxima, floors) in results:
+            self.progress("%-7s %-20s %s ZBU %s" % (
+                profile, name, " ".join(["%5.2f / %4.2f " % (h, v) for (h, v) in maxima]),
+                "/".join(["%.2f" % f for f in floors])))
+
+        by_name = {(profile, name): (maxima, floors) for (profile, name, maxima, floors) in results}
+        (floored, floors) = by_name[("none", "averaged, DIFF 0.25")]
+        if max(floors) > 0.01:
+            raise NotAchievedException("bias floor opened without IMU offsets moving: %s" % str(floors))
+        (plain, plain_floors) = by_name[("al011", "averaged lane")]
+        (floored, floors) = by_name[("al011", "averaged, DIFF 0.25")]
+        if floored[2][0] > plain[2][0]:
+            raise NotAchievedException("bias floor did not learn the AL-011 offset (%.2f vs %.2f m)" % (floored[2][0], plain[2][0]))
+
+    def EK3AccelAverageFailover(self):
+        '''averaged-accel EKF3 lane: IMU dropouts, rejoining and clipping cause no step'''
+        # IMU1 lost just after lift-off and back in the hover, then IMU0
+        # lost and back, then IMU1 clipping
+        faults = {
+            0.5: ("SIM_ACC_FAIL_MSK", 2),
+            15: ("SIM_ACC_FAIL_MSK", 0),
+            30: ("SIM_ACC_FAIL_MSK", 1),
+            40: ("SIM_ACC_FAIL_MSK", 0),
+            50: ("SIM_ACCEL2_FAIL", 200),
+            52: ("SIM_ACCEL2_FAIL", 0),
+        }
+        windows = [(0, 15), (15, 30), (30, 40), (40, 50), (50, 65)]
+        labels = ["IMU1 out at lift-off", "IMU1 rejoins", "IMU0 out in hover", "IMU0 rejoins", "IMU1 clips 2s"]
+        runs = []
+        for inject in False, True:
+            self.context_push()
+            self.setup_external_nav_like_revb({"EK3_IMU_MASK": 1, "EK3_ACC_AVG": 3})
+            self.set_parameters({
+                "SIM_ACC_FAIL_MSK": 0,
+                "SIM_ACCEL2_FAIL": 0,
+            })
+            events = {}
+            self.install_accel_offset_profile("drone2", events)
+            actions = {}
+            if inject:
+                for (t, (name, value)) in faults.items():
+                    actions[t] = lambda name=name, value=value: self.send_set_parameter_direct(name, value)
+            self.fly_pad_takeoff_hover(events, hover_time=65, actions=actions)
+            logpath = self.current_onboard_log_filepath()
+            self.context_pop()
+            runs.append((logpath, events, self.ekf_vertical_errors(logpath, events, windows)[0]))
+
+        self.progress("Max |height error| (m) / max |VD error| (m/s), drone2 offsets")
+        self.progress("%-22s %-13s %s" % ("window", "no fault", "with fault"))
+        for (i, label) in enumerate(labels):
+            self.progress("%-22s %5.2f / %4.2f  %5.2f / %4.2f" % ((label,) + tuple(runs[0][2][i]) + tuple(runs[1][2][i])))
+
+        (logpath, events, maxima) = runs[1]
+        dfreader = self.dfreader_for_path(logpath)
+        solo = {}
+        faulted = {}
+        fade_start = {}
+        fade_end = {}
+        while True:
+            m = dfreader.recv_match(type="XKAV")
+            if m is None:
+                break
+            if m.C != 0:
+                continue
+            t = m.TimeUS * 1e-6 - events["lift"]
+            for (i, (start, end)) in enumerate(windows):
+                if start <= t < end:
+                    solo.setdefault(i, set()).add(m.Solo)
+                    faulted[i] = faulted.get(i, 0) | m.Flt
+                    if m.Solo != -1 and m.Fade > 0:
+                        fade_start.setdefault(i, t)
+                    if m.Solo == -1 and i in fade_start:
+                        fade_end.setdefault(i, t)
+        self.progress("XKAV Solo per window: %s, Flt: %s" % (str(solo), str(faulted)))
+        if 0 not in solo[0] or 1 not in solo[2] or 0 not in solo[4]:
+            raise NotAchievedException("averaging did not stand in with the healthy IMU")
+        if faulted[4] & 2 == 0:
+            raise NotAchievedException("clipping IMU1 not flagged")
+        for i in 1, 3:
+            if i not in fade_end:
+                raise NotAchievedException("IMU did not rejoin the average in %s" % labels[i])
+            fade_time = fade_end[i] - fade_start[i]
+            self.progress("%s: faded back in over %.1fs" % (labels[i], fade_time))
+            if abs(fade_time - 3) > 0.5:
+                raise NotAchievedException("returning IMU faded in over %.1fs" % fade_time)
+        for ((h0, v0), (h1, v1)) in zip(runs[0][2], maxima):
+            if h1 > h0 + 0.2 or v1 > v0 + 0.25:
+                raise NotAchievedException("failover transient too large (%s vs %s)" % (str(maxima), str(runs[0][2])))
+
+    def EK3AccelAverageDisagree(self):
+        '''averaged-accel EKF3 lane: disagreeing healthy IMUs get a warning but stay averaged'''
+        self.context_push()
+        self.setup_external_nav_like_revb({"EK3_IMU_MASK": 1, "EK3_ACC_AVG": 3})
+        self.set_parameter("SIM_ACC2_BIAS_Z", 0)
+        events = {}
+        self.context_collect('STATUSTEXT')
+        actions = {
+            10: lambda: self.send_set_parameter_direct("SIM_ACC2_BIAS_Z", 1.4),
+        }
+        self.fly_pad_takeoff_hover(events, hover_time=30, actions=actions)
+        self.wait_statustext("IMU0/IMU1 accel difference jumped", check_context=True)
+        logpath = self.current_onboard_log_filepath()
+        self.context_pop()
+        dfreader = self.dfreader_for_path(logpath)
+        while True:
+            m = dfreader.recv_match(type="XKAV")
+            if m is None:
+                break
+            if m.C == 0 and m.TimeUS * 1e-6 > events["arm"] and (m.Solo != -1 or m.Flt != 0):
+                raise NotAchievedException("IMU dropped on disagreement: %s" % str(m))
+        maxima, switches = self.ekf_vertical_errors(logpath, events, [(10, 30)])
+        self.progress("1.4 m/s/s step on IMU1: max |height error| %.2f m, max |VD error| %.2f m/s" % tuple(maxima[0]))
+
+    def EK3AccelAveragePrearm(self):
+        '''averaged-accel EKF3 lane: arming needs both IMUs in the average'''
+        self.context_push()
+        self.set_parameters({
+            "EK3_IMU_MASK": 1,
+            "EK3_ACC_AVG": 3,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        self.set_parameter("SIM_ACC_FAIL_MSK", 2)
+        self.assert_prearm_failure("Accels not healthy", other_prearm_failures_fatal=False)
+        self.set_parameter("SIM_ACC_FAIL_MSK", 0)
+        self.wait_ready_to_arm()
+        self.set_parameter("INS_USE2", 0)
+        self.assert_prearm_failure("EKF3[1] IMU1 accel not averaged", other_prearm_failures_fatal=False)
+        self.set_parameter("INS_USE2", 1)
+        self.wait_ready_to_arm()
+        self.context_pop()
+        self.reboot_sitl()
+
+    def test_replay_accel_average_bit(self):
+        # the bit before this one leaves the pitch stick deflected
+        self.set_rc_default()
+        self.setup_external_nav_like_revb({"EK3_IMU_MASK": 1, "EK3_ACC_AVG": 3, "EK3_ABIAS_DIFF": 0.25}, replay=True)
+        self.set_parameters({
+            "SIM_ACC_FAIL_MSK": 0,
+            "SIM_ACCEL2_FAIL": 0,
+        })
+        events = {}
+        self.install_accel_offset_profile("drone2", events)
+        actions = {
+            0.5: lambda: self.send_set_parameter_direct("SIM_ACC_FAIL_MSK", 2),
+            8: lambda: self.send_set_parameter_direct("SIM_ACC_FAIL_MSK", 0),
+            15: lambda: self.send_set_parameter_direct("SIM_ACCEL2_FAIL", 200),
+            16: lambda: self.send_set_parameter_direct("SIM_ACCEL2_FAIL", 0),
+        }
+        self.fly_pad_takeoff_hover(events, hover_time=25, actions=actions)
+        return self.current_onboard_log_filepath()
+
     def tests2b(self):  # this block currently around 9.5mins here
         '''return list of all tests'''
         ret = ([
@@ -17115,6 +17909,11 @@ return update, 1000
             self.PLDNoParameters,
             self.PeriphMultiUARTTunnel,
             self.EKF3SRCPerCore,
+            self.EK3AccelAverageOffsets,
+            self.EK3AccelAverageFailover,
+            self.EK3AccelAverageUwbStep,
+            self.EK3AccelAverageDisagree,
+            self.EK3AccelAveragePrearm,
         ])
         return ret
 

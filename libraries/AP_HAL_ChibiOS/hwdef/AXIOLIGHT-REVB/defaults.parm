@@ -143,7 +143,9 @@ WP_YAW_BEHAVIOR,0
 # EKF source selection and visual odometry
 AHRS_EKF_TYPE,3
 EK3_ENABLE,1
-EK3_IMU_MASK,3
+EK3_IMU_MASK,1
+EK3_ACC_AVG,3
+EK3_ABIAS_DIFF,0.25
 EK3_ALT_M_NSE,2
 EK3_POSNE_M_NSE,0.5
 EK3_VELD_M_NSE,0.5
@@ -287,7 +289,7 @@ SERIAL5_BAUD,115
 SERIAL7_PROTOCOL,-1
 SERIAL7_BAUD,115
 SERIAL8_PROTOCOL,2
-SERIAL8_BAUD,921
+SERIAL8_BAUD,2000
 
 # The tag's position link (SERIAL4) is private: without this, ArduPilot routes
 # the tag's 50 Hz VISION_POSITION_ESTIMATE and show clock out of every other
@@ -304,9 +306,23 @@ SHOW_SYNC_MODE,2
 SHOW_TAKEOFF_ALT,1
 SHOW_CTRL_RATE,50
 
+# A drone standing more than 0.25 m from its pad does not take off. With pads
+# 0.8 m apart, two neighbours at this limit still clear each other, and two
+# drones on each other's pads are refused. In 44 fleet takeoffs of November
+# 2026 the estimated position was at most 0.24 m from the pad (median 0.08 m).
+SHOW_TAKEOFF_ERR,0.25
+
 # Drone show LED output
 SHOW_LED0_CHAN,5
 SHOW_LED0_TYPE,15
 SHOW_LED1_CHAN,6
 SHOW_LED1_COUNT,24
 SHOW_LED1_TYPE,15
+
+# Logging: flight logs only, small enough to download over the tag's Wi-Fi.
+# ATTITUDE_MED without ATTITUDE_FAST: attitude, rate and PID at 10 Hz.
+# Ground (disarmed) and EKF replay logging are off; turn them on only on the
+# drone that needs them (LOG_DISARMED 1, LOG_REPLAY 1) and off again after.
+LOG_BITMASK,180222
+LOG_DISARMED,0
+LOG_REPLAY,0

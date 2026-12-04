@@ -247,6 +247,15 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @RebootRequired: True
     AP_GROUPINFO("TAKEOFF_ALT", 17, AC_DroneShowManager, _params.takeoff_altitude_m, DEFAULT_TAKEOFF_ALTITUDE_METERS),
 
+    // @Param: FOLLOW_ALT
+    // @DisplayName: Height from which the show is followed horizontally
+    // @Description: Zero: the drone takes off to SHOW_TAKEOFF_ALT with its own climb profile and joins the show trajectory there. Above zero: the drone follows the height of the show trajectory from the pad, and holds the horizontal position where it stands until it is this high above the pad; from there it follows the show trajectory in full.
+    // @Range: 0 1
+    // @Increment: 0.05
+    // @Units: m
+    // @User: Advanced
+    AP_GROUPINFO("FOLLOW_ALT", 49, AC_DroneShowManager, _params.follow_altitude_m, 0.0f),
+
     // @Param: TAKEOFF_ERR
     // @DisplayName: Maximum placement error in XY direction
     // @Description: Maximum placement error that we tolerate before takeoff, in meters. Zero to turn off XY placement accuracy checks.

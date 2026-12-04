@@ -1942,13 +1942,38 @@ GCS_MAVLINK::update_receive(uint32_t max_time_us)
     status.packet_rx_drop_count = 0;
 
     const uint16_t nbytes = _port->available();
+    uint8_t buf[64];
+    uint16_t buf_len = 0;
+    uint16_t buf_pos = 0;
+    uint16_t next_time_check = 0;
     for (uint16_t i=0; i<nbytes; i++)
     {
-        const uint8_t c = (uint8_t)_port->read();
         const uint32_t protocol_timeout = 4000;
-        
-        if (alternative.handler &&
-            now_ms - alternative.last_mavlink_ms > protocol_timeout) {
+        const bool try_alternative = alternative.handler &&
+            now_ms - alternative.last_mavlink_ms > protocol_timeout;
+
+        if (buf_pos == buf_len) {
+            /*
+              read no further than the end of the MAVLink frame being
+              parsed, so each message is handled with every byte after
+              it still in the UART: a handler may take the port over or
+              wait in a delay callback that re-enters this function, and
+              receive_time_constraint_us() counts the bytes still
+              waiting. The rest of a frame then comes in one read
+              instead of one read per byte.
+             */
+            uint16_t want = try_alternative ? 1 : MIN(mavlink_frame_bytes_left(*channel_buffer(), *channel_status()), uint16_t(sizeof(buf)));
+            want = MIN(want, uint16_t(nbytes - i));
+            const ssize_t n = _port->read(buf, want);
+            if (n <= 0) {
+                break;
+            }
+            buf_len = n;
+            buf_pos = 0;
+        }
+        const uint8_t c = buf[buf_pos++];
+
+        if (try_alternative) {
             /*
               we have an alternative protocol handler installed and we
               haven't parsed a MAVLink packet for 4 seconds. Try
@@ -1993,7 +2018,9 @@ GCS_MAVLINK::update_receive(uint32_t max_time_us)
         }
 #endif // AP_SCRIPTING_ENABLED
 
-        if (parsed_packet || i % 100 == 0) {
+        // stopping is only possible between reads: a byte read is parsed
+        if (buf_pos == buf_len && (parsed_packet || i >= next_time_check)) {
+            next_time_check = i + 100;
             // make sure we don't spend too much time parsing mavlink messages
             if (AP_HAL::micros() - tstart_us > max_time_us) {
                 break;

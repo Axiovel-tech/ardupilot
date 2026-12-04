@@ -156,6 +156,7 @@ const struct MultiplierStructure log_Multipliers[] = {
 #include <AP_RTC/AP_RTC_config.h>
 
 #include <AC_DroneShowManager/LogStructure.h>
+#include <AP_TagLog/LogStructure.h>
 
 // structure used to define logging format
 // It is packed on ChibiOS to save flash space; however, this causes problems
@@ -1306,6 +1307,7 @@ LOG_STRUCTURE_FROM_AIS \
       "MOTB", "QfffffB",  "TimeUS,LiftMax,BatVolt,ThLimit,ThrAvMx,ThrOut,FailFlags", "s------", "F------" , true }, \
     { LOG_SPOL_MSG, sizeof(log_SPOL), \
       "SPOL", "QBB",  "TimeUS,Spl,SplDes", "s--", "F--" , true }, \
+LOG_STRUCTURE_FROM_TAGLOG \
 LOG_STRUCTURE_FROM_DRONE_SHOW
 
 // message types 0 to 31 reserved for vehicle-specific use
@@ -1400,6 +1402,11 @@ enum LogMessages : uint8_t {
     LOG_IDS_FROM_HAL,
 
     LOG_IDS_FROM_DRONE_SHOW,
+
+    // after every older id: Replay copies the ids of the log it reads, so a
+    // new id among them would collide when it adds XKAV to an older log
+    LOG_XKAV_MSG,
+    LOG_IDS_FROM_TAGLOG
 
     _LOG_LAST_MSG_
 };

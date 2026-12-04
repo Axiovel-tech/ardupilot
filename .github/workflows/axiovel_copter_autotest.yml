@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 180
     container:
       image: ardupilot/ardupilot-dev-base:v0.1.3
-      options: --privileged --cap-add=SYS_PTRACE --security-opt apparmor=unconfined --security-opt seccomp=unconfined
+      options: --cpus=2 --memory=6g --privileged --cap-add=SYS_PTRACE --security-opt apparmor=unconfined --security-opt seccomp=unconfined
 
     steps:
       # The self-hosted runner reuses this workspace across job containers.
@@ -81,8 +81,25 @@ jobs:
             test.Copter.InitialMode \
             test.Copter.LoiterToAlt \
             test.Copter.VisionPosition \
+            test.Copter.TagLog \
             test.Copter.MAV_CMD_CONDITION_YAW \
+            test.Copter.DroneShowGdmb \
+            test.Copter.DroneShowFollowFromPad \
             test.Copter.DroneShowShutdownBlackout
+
+      - name: Run the AP_TagLog unit test
+        shell: bash
+        run: |
+          ./waf --targets tests/test_taglog
+          ./build/sitl/tests/test_taglog
+
+      - name: Run the MAVLink receive unit tests
+        shell: bash
+        run: |
+          for t in test_mavlink_receive test_mavlink_frame_reads; do
+            ./waf --targets tests/$t
+            ./build/sitl/tests/$t
+          done
 
       - name: Upload SITL failure artifacts
         uses: actions/upload-artifact@v4
@@ -103,7 +120,9 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64, axio-sitl]
     timeout-minutes: 90
-    container: ardupilot/ardupilot-dev-chibios:v0.1.3
+    container:
+      image: ardupilot/ardupilot-dev-chibios:v0.1.3
+      options: --cpus=2 --memory=6g
     strategy:
       fail-fast: false
       matrix:
@@ -153,7 +172,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           PATH="/github/home/.local/bin:$PATH"
           ./waf configure --board ${{ matrix.board }}
-          ./waf copter
+          ./waf copter -j2
           ccache -s
           ccache -z
 
