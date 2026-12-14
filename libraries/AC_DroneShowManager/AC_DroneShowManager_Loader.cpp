@@ -321,9 +321,10 @@ bool AC_DroneShowManager::_load_show_file_from_storage()
         else
         {
             hal.console->printf(
-                "Loaded show: %.1fs, takeoff at %.1fs, landing at %.1fs\n",
+                "Loaded show: %.1fs, takeoff at %.1fs (%.1fs from the pad), landing at %.1fs\n",
                 _trajectory_stats.duration_sec, 
                 _trajectory_stats.takeoff_time_sec, 
+                _liftoff_time_sec,
                 _trajectory_stats.landing_time_sec
             );
 
@@ -425,6 +426,7 @@ bool AC_DroneShowManager::_recalculate_trajectory_properties()
 
     _trajectory_stats.duration_sec = 0;
     _trajectory_stats.takeoff_time_sec = _trajectory_stats.landing_time_sec = -1;
+    _liftoff_time_sec = -1;
     _trajectory_is_circular = false;
 
     stats_calculator.min_ascent = get_takeoff_altitude_cm() * 10.0f; /* [mm] */
@@ -453,6 +455,23 @@ bool AC_DroneShowManager::_recalculate_trajectory_properties()
 
     const float preferred_descent_mm = stats_calculator.preferred_descent;
     sb_trajectory_stats_calculator_destroy(&stats_calculator);
+
+    if (success)
+    {
+        // Moment when the trajectory leaves the ground, for a show followed
+        // from the pad. An infinite acceleration and a speed of 1 km/s make
+        // the proposed takeoff time the moment of the crossing itself.
+        const float left_ground_at_sec = sb_trajectory_propose_takeoff_time_sec(
+            trajectory, LIFTOFF_ASCENT_THRESHOLD_METERS * 1000.0f /* [mm] */,
+            1.0e6f /* [mm/s] */, INFINITY
+        );
+        if (isfinite(left_ground_at_sec))
+        {
+            // The drone spends the lead time on the pad bringing its thrust up,
+            // and it never takes off before the scheduled start of the show
+            _liftoff_time_sec = MAX(left_ground_at_sec - get_liftoff_lead_time_sec(), 0.0f);
+        }
+    }
 
     if (success && is_gdmb_show_loaded())
     {
@@ -528,6 +547,7 @@ bool AC_DroneShowManager::_recalculate_trajectory_properties()
     
         // This should ensure that is_trajectory_plausible() returns false
         _trajectory_stats.landing_time_sec = _trajectory_stats.takeoff_time_sec = -1;
+        _liftoff_time_sec = -1;
     }
     
     // Invalidate the projected takeoff time because it depends on the trajectory

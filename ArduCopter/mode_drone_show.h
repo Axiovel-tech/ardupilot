@@ -100,6 +100,42 @@ private:
     // home since arming while the motors were idling on the pad.
     int32_t _takeoff_start_alt_above_origin_cm;
 
+    // Stores whether the current takeoff follows the height of the show
+    // trajectory from the pad (SHOW_FOLLOW_ALT) instead of climbing to the
+    // takeoff altitude with the climb profile of the drone.
+    bool _following_from_pad;
+
+    // While following from the pad: whether the vertical controller is already
+    // tracking the show trajectory. Before that, the thrust is brought up on
+    // the pad in open loop, as in a stock ArduCopter takeoff.
+    bool _liftoff_tracking;
+
+    // While following from the pad: height estimate when the takeoff started,
+    // above the EKF origin, in meters. Used to notice a drone that leaves the
+    // pad while its thrust is still being brought up.
+    float _liftoff_start_pos_u_m;
+
+    // While following from the pad: altitude above home that stands for the
+    // pad, in centimeters. It is the higher of home and the height estimate
+    // at the moment the tracking started, because the estimate may have moved
+    // away from home since arming while the motors were idling on the pad.
+    int32_t _liftoff_pad_alt_above_home_cm;
+
+    // After a takeoff from the pad: height of the estimate above the show
+    // trajectory at the moment the tracking started, in meters, and that
+    // moment. The trajectory is followed with this offset at first, so the
+    // drone does not jump to make up for a height estimate that moved while
+    // the motors were idling on the pad; the offset then fades out.
+    float _liftoff_offset_up_m;
+    uint32_t _liftoff_tracking_started_ms;
+
+    // While following from the pad: vertical target taken from the show
+    // trajectory (NED, meters), refreshed at the control rate of the show.
+    float _liftoff_target_pos_d_m;
+    float _liftoff_target_vel_d_ms;
+    float _liftoff_target_accel_d_mss;
+    uint32_t _liftoff_last_command_ms;
+
     // Stores whether we have performed the preflight calibration before takeoff.
     bool _preflight_calibration_done;
 
@@ -136,10 +172,19 @@ private:
     void wait_for_start_time_start();
     void wait_for_start_time_run();
 
+    bool takeoff_preconditions_met(int32_t& current_alt_above_origin_cm);
+    void takeoff_init_yaw();
+
     void takeoff_start();
     void takeoff_run();
     bool takeoff_completed() const;
     bool takeoff_timed_out() const;
+
+    void liftoff_start();
+    bool liftoff_run() WARN_IF_UNUSED;
+    bool liftoff_update_target() WARN_IF_UNUSED;
+    bool liftoff_completed() const;
+    float liftoff_offset_up_m(float& rate_up_ms) const;
 
     void performing_start();
     void performing_run();
