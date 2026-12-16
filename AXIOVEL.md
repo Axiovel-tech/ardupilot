@@ -77,8 +77,8 @@ Discord guidance does not. `AVCopter-4.6` is no longer supported
 ## Testing
 
 Of these, CI runs only `test_taglog`, `test_mavlink_receive`,
-`test_mavlink_frame_reads`, `VisionPosition`, `TagLog`, `DroneShowGdmb` and
-`DroneShowFollowFromPad`
+`test_mavlink_frame_reads`, `VisionPosition`, `TagLog`, `DroneShowGdmb`,
+`DroneShowFollowFromPad` and `AxioLightFrameModels`
 ([docs/axiovel-ci.md](docs/axiovel-ci.md)).
 Run what covers your change and say in the PR what you ran.
 
@@ -92,6 +92,9 @@ Run what covers your change and say in the PR what you ran.
   `DroneShowGdmb` (a certified `.gdmb` flown in SHOW mode; its fixture is
   one drone of axio-e2e's `specs/shows/quartet.gdm`), `DroneShowTakeoffPadSink`,
   `DroneShowFollowFromPad` (takeoff with `SHOW_FOLLOW_ALT`, same fixture),
+  `AxioLightFrameModels` (the guarded and the bare AxioLight frame model with
+  the REVB defaults: hover rotor speed, forward and sideways drag against the
+  frame file),
   `ExtNavClockReset`, `TagLog` (tag telemetry frames into the log, not forwarded),
   `VisionPosition` (per-axis covariance, extnav Z origin), `VirtualCompass`,
   `VirtualCompassMission` and their `RateThread` variants.
