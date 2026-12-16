@@ -5,8 +5,8 @@
 # analysis/tools/make_models.py: change the numbers there, not here.
 # Use as --model bfxrev:@ROMFS/models/AxioLight-Guard-HQProp.json, with AxioLight.parm for the sensor noise.
 {
-    # 97 g weighed bare plus the three-wide-webs guard in PA11, 16.0 g from its CAD model; no guarded drone has been weighed
-    "mass": 0.113,
+    # summed from the parts: 97 g weighed bare, + 16.0 g three-wide-webs guard in PA11 and 4.7 g saddle, screws and rings (CAD), - 6 g for the TPU holder they replace (assumed)
+    "mass": 0.112,
     "diagonal_size": 0.0527,
     # the bare frame's parts estimate plus the guard's inertia from its CAD model (39e-6 roll and pitch, 73e-6 yaw)
     "moment_inertia": [85e-6, 85e-6, 153e-6],
@@ -48,7 +48,7 @@
     "refAngle": 3.7,
     "refAlt": 0,
     "refTempC": 20,
-    "linearDrag": [0.0430, 0.0540, 0.0361],
+    "linearDrag": [0.0426, 0.0536, 0.0358],
     "linearDragPosition": [0.0, 0.0, -0.057],
 
     # the hover current is assumed (no current sensor); resistance and capacity are
