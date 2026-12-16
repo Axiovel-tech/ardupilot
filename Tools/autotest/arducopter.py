@@ -13829,6 +13829,126 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.context_pop()
             self.reboot_sitl()
 
+    def AxioLightFrameModels(self):
+        '''the AxioLight frame models hover and drag as their frame files state'''
+        # the guarded build the shows fly, and the bare frame
+        for name in "AxioLight-Guard", "AxioLight":
+            self.axiolight_frame_model_check(name)
+
+    def axiolight_frame_model_check(self, name):
+        models = os.path.join(testdir, "models")
+        with open(os.path.join(models, name + ".json")) as f:
+            frame = json.loads("".join(line for line in f if not line.lstrip().startswith("#")))
+        # what the frame file promises: the rotor speed in hover, and the
+        # deceleration per metre per second of airspeed, forward and sideways
+        want_rpm = frame["motorMaxRPM"] * math.sqrt(frame["hoverThrOut"])
+        # the frame file is for sea level; the thinner air of the test's home
+        # asks for more rotor speed (standard atmosphere)
+        want_rpm /= math.sqrt((1 - 2.25577e-5 * self.sitl_start_location().alt) ** 4.2559)
+        want_drag = [k / frame["mass"] for k in frame["linearDrag"][:2]]
+
+        self.start_subtest("Frame model %s" % name)
+        self.context_push()
+        # the parameter chain of the real drone: the board defaults, position
+        # from the simulated Vicon in place of the UWB tag
+        defaults = self.defaults_filepath()
+        if not isinstance(defaults, list):
+            defaults = [defaults]
+        self.customise_SITL_commandline(
+            ["--serial5=sim:vicon:"],
+            model="bfxrev:@ROMFS/models/%s.json" % name,
+            defaults_filepath=defaults + [
+                os.path.join(self.rootdir(), "libraries", "AP_HAL_ChibiOS", "hwdef", "AXIOLIGHT-REVB", "defaults.parm"),
+                os.path.join(models, "AxioLight.parm"),
+            ])
+        self.set_parameters({
+            # position from the simulated Vicon, as the tag gives it
+            "SERIAL5_PROTOCOL": 2,
+            "SIM_VICON_TMASK": 1,
+            # a GPS that is not navigated on: it gives the origin and the time
+            "SERIAL3_PROTOCOL": 5,
+            "GPS1_TYPE": 1,
+            # the simulated battery voltage is on another pin than the board's
+            "BATT_VOLT_PIN": 13,
+            "BATT_VOLT_MULT": 10.1,
+            "SIM_BATT_VOLTAGE": 8.3,
+            # the fleet flies the board without a barometer
+            "EK3_SRC2_POSZ": 0,
+            "EK3_SRC3_POSZ": 0,
+            # the heading comes from the virtual compass: tell it how the
+            # vehicle stands
+            "EK3_SRC_VC_YAW": self.sitl_start_location().heading,
+        })
+        self.reboot_sitl()
+        self.takeoff(3, mode="GUIDED", max_err=1)
+        self.context_set_message_rate_hz('ESC_TELEMETRY_1_TO_4', 10)
+        self.context_set_message_rate_hz('SIMSTATE', 20)
+        self.delay_sim_time(8)
+
+        def fly(vx, vy, settle, measure):
+            '''hold a velocity in the body frame; returns the mean of the true
+            roll and pitch, of the speed and of the rotor speed once settled'''
+            roll = []
+            pitch = []
+            speed = []
+            rpm = []
+            last_send = 0
+            tstart = self.get_sim_time()
+            while True:
+                now = self.get_sim_time_cached()
+                if now - tstart > settle + measure:
+                    break
+                if now - last_send > 0.5:
+                    last_send = now
+                    self.mav.mav.set_position_target_local_ned_send(
+                        0, 1, 1,
+                        mavutil.mavlink.MAV_FRAME_BODY_OFFSET_NED,
+                        MAV_POS_TARGET_TYPE_MASK.POS_IGNORE | MAV_POS_TARGET_TYPE_MASK.ACC_IGNORE |
+                        MAV_POS_TARGET_TYPE_MASK.YAW_IGNORE | MAV_POS_TARGET_TYPE_MASK.YAW_RATE_IGNORE,
+                        0, 0, 0, vx, vy, 0, 0, 0, 0, 0, 0)
+                m = self.mav.recv_match(type=['SIMSTATE', 'LOCAL_POSITION_NED', 'ESC_TELEMETRY_1_TO_4'],
+                                        blocking=True, timeout=1)
+                if m is None or self.get_sim_time_cached() - tstart < settle:
+                    continue
+                if m.get_type() == 'SIMSTATE':
+                    roll.append(m.roll)
+                    pitch.append(m.pitch)
+                elif m.get_type() == 'LOCAL_POSITION_NED':
+                    speed.append(math.hypot(m.vx, m.vy))
+                else:
+                    rpm.extend(m.rpm[:4])
+            if len(roll) < 20 or len(speed) < 5 or len(rpm) < 20:
+                raise NotAchievedException("Too few samples (%u attitude, %u speed, %u rpm)" %
+                                           (len(roll), len(speed), len(rpm)))
+            self.progress("Commanded %.1f, %.1f m/s: roll %.2f deg, pitch %.2f deg, speed %.2f m/s, %.0f RPM" %
+                          (vx, vy, math.degrees(numpy.mean(roll)), math.degrees(numpy.mean(pitch)),
+                           numpy.mean(speed), numpy.mean(rpm)))
+            return numpy.mean(roll), numpy.mean(pitch), numpy.mean(speed), numpy.mean(rpm)
+
+        def check(what, got, want, tolerance):
+            self.progress("%s %s: %.4g, expected %.4g" % (name, what, got, want))
+            if abs(got - want) > tolerance * want:
+                raise NotAchievedException("%s %s is %.4g, want %.4g within %u%%" %
+                                           (name, what, got, want, tolerance * 100))
+
+        roll0, pitch0, _, rpm = fly(0, 0, 2, 6)
+        check("hover rotor speed [RPM]", rpm, want_rpm, 0.03)
+
+        v = 1.5
+        _, pitch, speed, _ = fly(v, 0, 8, 6)
+        check("speed held forward [m/s]", speed, v, 0.1)
+        check("forward drag [m/s/s per m/s]", 9.80665 * math.tan(pitch0 - pitch) / speed, want_drag[0], 0.1)
+
+        fly(0, 0, 5, 1)
+        roll, _, speed, _ = fly(0, v, 8, 6)
+        check("speed held sideways [m/s]", speed, v, 0.1)
+        check("sideways drag [m/s/s per m/s]", 9.80665 * math.tan(roll - roll0) / speed, want_drag[1], 0.1)
+
+        fly(0, 0, 5, 1)
+        self.land_and_disarm()
+        self.context_pop()
+        self.reboot_sitl()
+
     def DroneShowGdmb(self):
         '''fly a certified .gdmb in SHOW mode to the landing and track it'''
         # Drone d001 of QUARTET as axio-e2e flies it (specs/shows/quartet.gdm),
@@ -14390,6 +14510,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.DroneShowGdmb,
              self.DroneShowFollowFromPad,
              self.DroneShowShutdownBlackout,
+             self.AxioLightFrameModels,
         ])
         return ret
 
