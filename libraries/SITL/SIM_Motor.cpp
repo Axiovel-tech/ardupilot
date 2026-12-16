@@ -47,13 +47,29 @@ void Motor::calculate_forces(const struct sitl_input &input,
 
     // apply slew limiter to command
     uint64_t now_us = AP_HAL::micros64();
+    float dt = 0;
+    if (last_calc_us != 0) {
+        dt = (now_us - last_calc_us)*1.0e-6;
+    }
     if (last_calc_us != 0 && slew_max > 0) {
-        float dt = (now_us - last_calc_us)*1.0e-6;
         float slew_max_change = slew_max * dt;
         command = constrain_float(command, last_command-slew_max_change, last_command+slew_max_change);
     }
     last_calc_us = now_us;
     last_command = command;
+
+    // the rotor speed the command and the battery voltage settle at, as a
+    // fraction of the speed at full command and full voltage. With a time
+    // constant the rotor approaches it as a first-order lag
+    const float speed_target = voltage_scale * sqrtf((1-mot_expo)*command + mot_expo*sq(command));
+    float speed_rate = 0;
+    if (is_positive(spin_tau) && is_positive(dt)) {
+        const float previous = speed_fraction;
+        speed_fraction += (speed_target - speed_fraction) * (1 - expf(-dt / spin_tau));
+        speed_rate = (speed_fraction - previous) / dt;
+    } else {
+        speed_fraction = speed_target;
+    }
 
     // velocity of motor through air
     Vector3f motor_vel = velocity_air_bf;
@@ -65,11 +81,23 @@ void Motor::calculate_forces(const struct sitl_input &input,
     float velocity_in = MAX(0, -motor_vel.projected(thrust_vector).z);
 
     // get thrust for untilted motor
-    float motor_thrust = calc_thrust(command, air_density, velocity_in, voltage_scale);
+    float motor_thrust;
+    if (is_positive(spin_tau)) {
+        motor_thrust = calc_thrust_at_speed(speed_fraction, air_density, velocity_in);
+    } else {
+        motor_thrust = calc_thrust(command, air_density, velocity_in, voltage_scale);
+    }
 
     // the yaw torque of the motor
-    const float yaw_scale = 0.05 * diagonal_size * motor_thrust;
-    Vector3f rotor_torque = thrust_vector * yaw_factor * command * yaw_scale * -1.0;
+    Vector3f rotor_torque;
+    if (is_positive(torque_per_thrust)) {
+        // drag torque of the rotor, and the reaction to speeding it up
+        const float accel_torque = rotor_inertia * speed_rate * rpm_max * (2 * M_PI / 60);
+        rotor_torque = thrust_vector * yaw_factor * (torque_per_thrust * motor_thrust + accel_torque) * -1.0;
+    } else {
+        const float yaw_scale = 0.05 * diagonal_size * motor_thrust;
+        rotor_torque = thrust_vector * yaw_factor * command * yaw_scale * -1.0;
+    }
 
     // thrust in bodyframe NED
     thrust = thrust_vector * motor_thrust;
@@ -207,6 +235,15 @@ float Motor::pwm_to_command(float pwm) const
     const float pwm_thrust_min = mot_pwm_min + mot_spin_min * (mot_pwm_max - mot_pwm_min);
     const float pwm_thrust_range = pwm_thrust_max - pwm_thrust_min;
     return constrain_float((pwm-pwm_thrust_min)/pwm_thrust_range, 0, 1);
+}
+
+/*
+  calculate thrust given the rotor speed as a fraction of its full speed
+*/
+float Motor::calc_thrust_at_speed(float fraction, float air_density, float velocity_in) const
+{
+    const float velocity_out = max_outflow_velocity * fraction;
+    return 0.5 * air_density * effective_prop_area * (sq(velocity_out) - sq(velocity_in));
 }
 
 /*

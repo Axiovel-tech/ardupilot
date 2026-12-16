@@ -85,7 +85,8 @@ jobs:
             test.Copter.MAV_CMD_CONDITION_YAW \
             test.Copter.DroneShowGdmb \
             test.Copter.DroneShowFollowFromPad \
-            test.Copter.DroneShowShutdownBlackout
+            test.Copter.DroneShowShutdownBlackout \
+            test.Copter.AxioLightFrameModels
 
       - name: Run the AP_TagLog unit test
         shell: bash
