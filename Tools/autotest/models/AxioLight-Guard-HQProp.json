@@ -1,0 +1,61 @@
+# AxioLight REVB: prop guards, HQProp Ultralight, 2S 550 mAh battery.
+# Measured on the fleet's flight logs (drone 8 on 2026-12-14 (one Loiter flight)), unless marked as assumed or
+# estimated. The measurements and the comparison of simulated and real flights are in
+# axio-fleet, investigations/2026-12-15-sitl-physics-match. Written by its
+# analysis/tools/make_models.py: change the numbers there, not here.
+# Use as --model bfxrev:@ROMFS/models/AxioLight-Guard-HQProp.json, with AxioLight.parm for the sensor noise.
+{
+    # 97 g weighed bare plus the three-wide-webs guard in PA11, 16.0 g from its CAD model; no guarded drone has been weighed
+    "mass": 0.113,
+    "diagonal_size": 0.0527,
+    # the bare frame's parts estimate plus the guard's inertia from its CAD model (39e-6 roll and pitch, 73e-6 yaw)
+    "moment_inertia": [85e-6, 85e-6, 153e-6],
+    "num_motors": 4,
+
+    # motor axes 74.5 mm apart on all four sides; their centre is 1.4 mm ahead of
+    # the centre of gravity, which is the pitch trim this build flies with
+    "motor1_position": [-0.03587,  0.03725, 0.0],
+    "motor2_position": [ 0.03863,  0.03725, 0.0],
+    "motor3_position": [-0.03587, -0.03725, 0.0],
+    "motor4_position": [ 0.03863, -0.03725, 0.0],
+
+    # hover at 21,828 RPM. Rotor speed follows the motor command as
+    # 35,490 x command^0.72 x V / 8.4, which propExpo 0 with spin_min 0.15
+    # reproduces within 1 % between commands of 0.4 and 0.66 (5 % low at 0.3); above
+    # 0.66 the fleet's flights have no data
+    "hoverThrOut": 0.449,
+    "propExpo": 0.0,
+    "pwmMin": 1000,
+    "pwmMax": 2000,
+    "spin_min": 0.15,
+    "spin_max": 0.95,
+    "slew_max": 0,
+    "disc_area": 0.01327,
+
+    # rotor speed lags the command by 30 ms plus 5 ms of delay, simulated as one lag
+    # (measured on the bare Gemfan build). Torque per thrust and rotor inertia are
+    # estimated (blade-element model, parts)
+    "motorTimeConstant": 0.033,
+    "motorMaxRPM": 32580,
+    "rotorTorquePerThrust": 0.0056,
+    "rotorInertia": 1.8e-7,
+
+    # drag grows with speed, not its square: 0.38 m/s^2 per m/s forward, 0.48
+    # sideways, 0.32 vertical, and it tilts the frame back as if acting 57 mm above
+    # the centre of gravity. The momentum drag is off, this replaces it
+    "mdrag_coef": 0.0,
+    "refSpd": 10.0,
+    "refAngle": 3.7,
+    "refAlt": 0,
+    "refTempC": 20,
+    "linearDrag": [0.0430, 0.0540, 0.0361],
+    "linearDragPosition": [0.0, 0.0, -0.057],
+
+    # the hover current is assumed (no current sensor); resistance and capacity are
+    # set to give the logged sag at takeoff and the logged voltage slope in flight
+    "refVoltage": 7.5,
+    "refCurrent": 2.7,
+    "refBatRes": 0.08,
+    "maxVoltage": 8.4,
+    "battCapacityAh": 0.55
+}
