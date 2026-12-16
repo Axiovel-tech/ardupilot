@@ -14081,6 +14081,37 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.context_pop()
             self.reboot_sitl()
 
+    def PositionRejectedLandsWhileMoving(self):
+        '''SHOW_POSLOSS_MS: a moving drone whose position is rejected brakes before it lands level'''
+        self.context_push()
+        self.set_parameters({
+            "SHOW_POSLOSS_MS": 1000,
+            "LAND_REPOSITION": 0,  # the pitch stick stays forward through the landing
+        })
+        self.fly_on_external_position_only(baro=False)
+        try:
+            self.set_rc(2, 1300)  # LOITER flies forward
+            self.wait_groundspeed(1.5, 10, timeout=30)
+            self.context_collect('STATUSTEXT')
+            self.set_parameter("SIM_VICON_GLIT_X", 5)  # fixes keep arriving, 5 m off
+            self.wait_mode('LAND', timeout=6)
+            speed = self.assert_receive_message('VFR_HUD').groundspeed
+            self.wait_statustext("Position rejected", timeout=2, check_context=True)
+            self.wait_disarmed(timeout=60)
+            report = self.position_loss_report()
+            self.progress("rejected while moving at %.1f m/s: travelled %.2f m after LAND" %
+                          (speed, report["max_drift"]))
+            # measured with the generic SITL quad from about 2.7 m/s: 3.7 m with
+            # the braking phase, 8.0 m (still at 1 m/s on touchdown) without it
+            if report["max_drift"] > 5.0:
+                raise NotAchievedException("travelled %.2f m after LAND: did not brake" % report["max_drift"])
+        finally:
+            self.set_parameter("SIM_VICON_GLIT_X", 0)
+            self.set_rc(2, 1500)
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
     def DroneShowLoiterStageIgnoresThrottle(self):
         '''SHOW's loiter stage (mode 127 re-entered in the air) holds height with the throttle stick at the bottom'''
         self.context_push()
@@ -14601,6 +14632,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.PositionLossLands,
              self.PositionLossEkfFailsafeOnly,
              self.PositionRejectedLands,
+             self.PositionRejectedLandsWhileMoving,
              self.DroneShowLoiterStageIgnoresThrottle,
              self.BatteryCriticalLandsInShow,
         ])
