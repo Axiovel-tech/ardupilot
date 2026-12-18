@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# The .gdmb reader is plain C and has no dependency on the rest of the drone
+# The .gdmb reader (and the RGBW white mix) is plain C and has no dependency on the rest of the drone
 # show manager (which is a Copter-only library), so the test compiles it
 # directly instead of linking the vehicle library. The golden samples are
 # binary64 literals, so the test is built without -fsingle-precision-constant.
@@ -27,3 +27,16 @@ def build(bld):
         cxxflags=['-Wno-undef'],
     )
     t.env.CXXFLAGS = ardupilotwaf.set_double_precision_flags(t.env.CXXFLAGS)
+
+    # The calibrated RGBW conversion is plain C as well.
+    bld.ap_program(
+        features=features,
+        includes=[bld.srcnode.abspath() + '/tests/'],
+        source=['test_white_mix.cpp', '../DroneShow_WhiteMix.c'],
+        use=['ap', 'GTEST'],
+        program_name='test_white_mix',
+        program_groups='tests',
+        use_legacy_defines=False,
+        vehicle_binary=False,
+        cxxflags=['-Wno-undef'],
+    )
