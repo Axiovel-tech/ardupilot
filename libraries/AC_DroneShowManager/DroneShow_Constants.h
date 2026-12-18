@@ -62,6 +62,10 @@
 // in the range [-1, 100] where 0 means 0%, 100 means 100%, -1 means disabled.
 #define DEFAULT_MAX_ESC_ERROR_RATE_PCNT -1
 
+// Default time without an accepted external position after which a flying
+// drone lands, in milliseconds
+#define DEFAULT_POSITION_LOSS_TIMEOUT_MS 1000
+
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL
 // UDP port that the drone show manager uses to broadcast the status of the RGB light
 // when compiled with the SITL simulator. Uncomment if you need it.

@@ -817,6 +817,7 @@ private:
     void failsafe_ekf_recheck();
     void check_ekf_reset();
     void check_vibration();
+    void position_loss_check();
 
     // esc_calibration.cpp
     void esc_calibration_startup_check();

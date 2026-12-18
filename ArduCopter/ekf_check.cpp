@@ -333,3 +333,88 @@ void Copter::check_vibration()
 
     return;
 }
+
+// time a landing started by rejected position fixes keeps braking on the EKF's
+// inertial estimate before it stops controlling position. It must end before
+// the EKF resets its position to the rejected fixes: 7 s after the last fix it
+// accepted by its timeout, and about 4.5 s in SITL with a 5 m offset. With
+// SHOW_POSLOSS_MS 1000 the brake ends 3 s after the last accepted fix. In SITL
+// from 2.7 m/s the drone travels 3.7 m with the brake and 8.0 m without it.
+#define POSITION_REJECTED_BRAKE_MS 2000
+
+// position_loss_check - lands a flying drone at once when its external
+// position (UWB tag) stops arriving, or keeps being rejected by the EKF, for
+// longer than SHOW_POSLOSS_MS. The EKF failsafe above reacts to the same loss
+// only after the EKF's own 7 s position timeout plus 1 s, and then pauses LAND
+// for another 4 s; with no baro (NOBARO) the drone dead-reckons all three axes
+// in the meantime. Should be called at 10 Hz.
+void Copter::position_loss_check()
+{
+#if MODE_DRONE_SHOW_ENABLED && HAL_VISUALODOM_ENABLED
+    static uint32_t rejected_since_ms;
+    static uint32_t release_position_ms;
+
+    const uint32_t now_ms = AP_HAL::millis();
+
+    // A landing started by rejected fixes brakes on the EKF's inertial
+    // estimate first, then stops controlling position: the EKF jumps to the
+    // rejected position when its own timeout resets it, and LAND must not
+    // chase that jump.
+    if (release_position_ms != 0) {
+        if (!motors->armed() || flightmode->mode_number() != Mode::Number::LAND) {
+            release_position_ms = 0;
+        } else if (now_ms - release_position_ms >= POSITION_REJECTED_BRAKE_MS) {
+            release_position_ms = 0;
+            mode_land.do_not_use_GPS();
+        }
+    }
+
+    const uint32_t timeout_ms = g2.drone_show_manager.get_position_loss_timeout_ms();
+    const uint32_t last_fix_ms = visual_odom.last_update_ms();
+
+    // only for a flying drone that has had an external position and is in a
+    // mode that needs one; LAND itself needs no position
+    if (timeout_ms == 0 || last_fix_ms == 0 || !motors->armed() || ap.land_complete ||
+        !flightmode->requires_position() || flightmode->mode_number() == Mode::Number::LAND) {
+        rejected_since_ms = 0;
+        return;
+    }
+
+    // the EKF's test ratios are above 1 while it rejects the position or the
+    // height (get_variances() returns their square roots)
+    float vel_var, pos_var, hgt_var, tas_var;
+    Vector3f mag_var;
+    const bool rejected = ahrs.get_variances(vel_var, pos_var, hgt_var, mag_var, tas_var) &&
+                          (pos_var > 1.0f || hgt_var > 1.0f);
+    if (!rejected) {
+        rejected_since_ms = 0;
+    } else if (rejected_since_ms == 0) {
+        rejected_since_ms = now_ms;
+    }
+
+    const bool fixes_stopped = now_ms - last_fix_ms > timeout_ms;
+    const bool fixes_rejected = rejected_since_ms != 0 && now_ms - rejected_since_ms > timeout_ms;
+    if (!fixes_stopped && !fixes_rejected) {
+        return;
+    }
+
+    rejected_since_ms = 0;
+    LOGGER_WRITE_ERROR(LogErrorSubsystem::FAILSAFE_EKFINAV, LogErrorCode::FAILSAFE_OCCURRED);
+
+    // No pause: the position estimate only gets worse from here. LAND first
+    // brakes on the inertial estimate. After a stop, the EKF failsafe switches
+    // it to level-attitude landing once the EKF gives up on the position;
+    // after a rejection that is done above, POSITION_REJECTED_BRAKE_MS later.
+    if (set_mode(Mode::Number::LAND, ModeReason::EKF_FAILSAFE)) {
+        if (!fixes_stopped) {
+            // never zero, which means "not pending"
+            release_position_ms = MAX(now_ms, 1U);
+        }
+        gcs().send_text(MAV_SEVERITY_CRITICAL, "Position %s %ums: landing",
+                        fixes_stopped ? "lost" : "rejected",
+                        (unsigned)(fixes_stopped ? now_ms - last_fix_ms : timeout_ms));
+    } else {
+        gcs().send_text(MAV_SEVERITY_CRITICAL, "Position lost: LAND refused");
+    }
+#endif
+}

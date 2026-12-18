@@ -408,6 +408,15 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @User: Advanced
     AP_GROUPINFO("MAX_ESC_ERR", 39, AC_DroneShowManager, _params.max_esc_error_rate_pcnt, DEFAULT_MAX_ESC_ERROR_RATE_PCNT),
 
+    // @Param: POSLOSS_MS
+    // @DisplayName: Position loss timeout
+    // @Description: A flying drone in a mode that needs a position (show, brake, loiter, RTL, guided) switches to LAND at once, without LAND's usual 4 s pause, when no external position (VISION_POSITION_ESTIMATE) has arrived for this long, or when the EKF has rejected the position or height for this long. The drone stays in LAND when the position comes back. Zero disables the check; the EKF failsafe (FS_EKF_ACTION) still lands the drone about 8 s after the position stops.
+    // @Range: 0 10000
+    // @Increment: 100
+    // @Units: ms
+    // @User: Advanced
+    AP_GROUPINFO("POSLOSS_MS", 56, AC_DroneShowManager, _params.position_loss_timeout_ms, DEFAULT_POSITION_LOSS_TIMEOUT_MS),
+
     // Currently used max parameter ID: 40; update this if you add more parameters.
     // Note that the max parameter ID may appear in the middle of the above list.
 
