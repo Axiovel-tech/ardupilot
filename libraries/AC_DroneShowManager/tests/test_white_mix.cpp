@@ -66,7 +66,8 @@ int max3(int a, int b, int c)
 } // namespace
 
 // With no correction and no gain the conversion is exactly min-subtraction,
-// i.e. what SHOW_LEDx_WMODE Auto does.
+// the removed SHOW_LEDx_WMODE Auto: the code defaults keep it on boards without
+// a measured calibration.
 TEST(DroneShowColorMix, IdentityIsMinSubtraction)
 {
     for (int r = 0; r < 256; r += 5) {

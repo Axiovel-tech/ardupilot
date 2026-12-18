@@ -631,7 +631,9 @@ void AC_DroneShowManager::_update_lights()
             } else if (white_mode == LedWhiteMode_Off) {
                 sb_rgbw_conversion_turn_off(&conv);
                 rgbw_color = sb_rgb_color_to_rgbw(color, conv);
-            } else if (white_mode == LedWhiteMode_Calibrated) {
+            } else {
+                // Calibrated. The default calibration (1/1/1, KMAX 1) is plain
+                // min-subtraction, so boards without a measurement keep it.
                 const uint8_t rgb[3] = { color.red, color.green, color.blue };
                 const float balance[3] = {
                     _params.led_calibration.balance[0],
@@ -649,13 +651,6 @@ void AC_DroneShowManager::_update_lights()
                 rgbw_color.green = out[1];
                 rgbw_color.blue = out[2];
                 rgbw_color.white = out[3];
-            } else {
-                if (_params.led_specs[i].white_temperature > 0) {
-                    sb_rgbw_conversion_use_color_temperature(&conv, _params.led_specs[i].white_temperature);
-                } else {
-                    sb_rgbw_conversion_use_min_subtraction(&conv);
-                }
-                rgbw_color = sb_rgb_color_to_rgbw(color, conv);
             }
             flush_needed[i] = rgb_led->set_rgbw(
                 rgbw_color.red, rgbw_color.green, rgbw_color.blue, rgbw_color.white, false

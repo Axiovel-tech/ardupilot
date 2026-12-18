@@ -85,9 +85,10 @@ enum LightEffectPriority {
     LightEffectPriority_Internal = 3 // internal light signals, e.g. compass calibration light signal
 };
 
-// How the white die of an RGBW LED output is used (SHOW_LEDx_WMODE)
+// How the white die of an RGBW LED output is used (SHOW_LEDx_WMODE). 0 was
+// Auto (min-subtraction or SHOW_LEDx_WTEMP); it is removed and any value other
+// than Off now means Calibrated.
 enum LedWhiteMode {
-    LedWhiteMode_Auto = 0,       // previous behaviour: SHOW_LEDx_WTEMP if set, else min-subtraction
     LedWhiteMode_Off = 1,        // colour dies only, white die stays dark
     LedWhiteMode_Calibrated = 2, // measured LED: die balance + white die (SHOW_LED_BAL*, SHOW_LED_W*, SHOW_LED_KMAX)
 };
