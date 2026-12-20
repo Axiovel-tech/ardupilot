@@ -16,8 +16,9 @@ SITL binary with GDMB SHOW support. From this directory run
 
 ```bash
 python3 -m unittest -v test_model
-./run.sh "$SITL" /tmp/rates-67 --profile rates --seed 67 --speed 2
-./run.sh "$SITL" /tmp/board-67 --profile board --seed 67 --speed 2
+./run.sh "$SITL" /tmp/base-31 --profile joint_base --seed 31 --speed 1
+./run.sh "$SITL" /tmp/board-31 --profile board --seed 31 --speed 1
+python3 compare.py /tmp/base-31 /tmp/board-31
 ```
 
 Each output directory must be new. The runner compiles the JSON physics process
@@ -25,18 +26,53 @@ and executes AutoTest in a loopback-only namespace. The center slot is a
 simulation fixture. Do not upload it to an aircraft. Keep the output directory
 outside this source tree. No ground station, radios or physical vehicles are needed.
 
-The two trials read controller values from the actual [RevB defaults](../../../libraries/AP_HAL_ChibiOS/hwdef/AXIOLIGHT-REVB/defaults.parm).
-The board profile uses them unchanged. The rates profile restores D19's previous
-outer gains (3.5/.25 horizontal velocity P/D and 7.5 vertical velocity P).
-The flown profile also restores the original guarded rates. D19's 7.5 differs
-from the earlier board default of 6. The simulation parameters in sitl.parm
-fill gaps for settings without explicit board overrides. Navigation, sensors
-and motors are configured for this single-vehicle experiment in fly.py.
+The board profile reads the current [RevB defaults](../../../libraries/AP_HAL_ChibiOS/hwdef/AXIOLIGHT-REVB/defaults.parm).
+The simulation parameters in sitl.parm fill gaps for settings without explicit
+board overrides. Navigation, sensors and motors are configured in fly.py.
 
-- Use seeds 67, 83 and 97 for nominal comparisons. Each seed selects a noise
-  offset and drives reproducible perturbations. Host scheduling still varies.
-- See [profiles.json](profiles.json) for the other parameter overrides.
-  Use the same seed and stress setting on each side of a comparison.
+## Joint outer-loop study
+
+[joint_gains.csv](joint_gains.csv) freezes the 39 combinations of position P,
+velocity PID and FF, and down acceleration PID, FF and D_FF. Prefix the case
+name with `joint_` for the runner. `joint_base` is the first PR proposal.
+`joint_low` is the selected board configuration. `joint_mix` and `joint_jerk`
+differ only in down acceleration D_FF. Some exploratory down velocity P
+values exceed the documented 10.0 upper bound. These are simulation cases.
+
+[joint_study.csv](joint_study.csv) records the first timing-qualified log
+for each case, rescored with score.py. Use the profile, stress and seed
+columns to replay any row. The original screen used nominal seed 67 for
+the baseline, three FF controls, 24 combinations of shuffled discrete
+levels and 11 refinements. Seven profiles continued to nominal seeds
+31, 52 and 79, motor stress on 31, vibration on 52 and vision on 79.
+Each stress result is one observation. All seeds use one fitted airframe.
+Scheduling can change individual results. The initial study excluded 59 of 140
+attempts for timing gaps or dropped log records. The packaged scorer also
+requires telemetry through the end of the evaluation window. It rejected
+the initial s19 record for missing vision coverage at the end, so the table
+uses a new s19 replay. The other 80 logs passed the packaged scorer.
+The two extra board and baseline smoke replays are separate from this table.
+
+compare.py divides candidate errors by the same seed and condition's
+baseline, weights them by axis and adds penalties for regressions in
+stopping, rate tracking, motor spread, hover and vertical output activity.
+The joint score averages both axes. Lower is better. Inspect per-metric
+results as well, especially when small baseline errors amplify ratios.
+The 5–30 and 30–180 Hz columns are RMS of summed PIDA terms over T+12–90 s.
+They measure controller activity, not motor vibration. Vertical speed and
+acceleration errors compare simulated motion to SHOW references on vertical
+legs. Hover offset and standard deviation cover T+12.5–22.5 s.
+
+## Earlier study and stress settings
+
+The [earlier study](study.csv) used seeds 67, 83 and 97. Its historical
+board rows now use `joint_base`. Legacy profiles inherit that proposal before
+applying [their overrides](profiles.json). The rates profile restores D19's
+previous outer gains (3.5/.25 horizontal velocity P/D and 7.5 vertical
+velocity P). The flown profile also restores the original guarded rates.
+D19's 7.5 differs from the earlier board default of 6.
+
+- Use the same seed and stress setting on each side of a comparison.
 - Use `--stress motor` for higher thrust authority and 24 ms motor lag,
   `vibration` for 1.6× gyro and accelerometer vibration, `quiet` for 0.6×
   accelerometer vibration or `vision` for a 0.4 Hz position disturbance.
@@ -77,6 +113,6 @@ and 500 Hz RATE logs. Held-out flight 29 ran rate control at about 2.7 kHz.
 Simulated derivative RMS reached about 80% of real roll and 91% of real pitch.
 The simulator understates actuator spread and missed a real height dip.
 It cannot establish thermal margins, flexible guard resonance, radio multipath
-or formation behavior. See [the retained study summary](study.csv) for
-seed-level comparisons. The proposed velocity gains are at the edge of the
-tested range.
+or formation behavior. Horizontal velocity P is at the upper edge of the
+tested range. Compare the larger mid-band output and the hover offset under
+motor stress on real hardware before considering a merge.
