@@ -41,7 +41,57 @@ def vertical_output_bands(t, output):
     }
 
 
-def score(path, parameters):
+def body_motion(path):
+    """Measure 5–100 Hz roll/pitch motion before sensor vibration is injected."""
+    # The physics process can stop partway through its last line.
+    raw = path.read_bytes()
+    rows = np.fromstring(
+        raw[: raw.rfind(b"\n")].decode().replace("\n", ","), sep=","
+    ).reshape(-1, 7)
+    epochs = np.split(rows, np.flatnonzero(np.diff(rows[:, 0]) < 0) + 1)
+    x = max(epochs, key=len)
+    # Column 5 is relative vibration amplitude, proportional to thrust.
+    x = x[(x[:, 6] == 2000) & (x[:, 5] > 0.7)]
+    require(len(x) > 0, "Missing active motor samples")
+    t = x[:, 0]
+    # The 2 kHz plant records every third step.
+    grid = (t[0] + t[-1]) / 2 + np.arange(-35, 35, 0.0015)
+    require(
+        t[0] <= grid[0]
+        and t[-1] >= grid[-1]
+        and np.diff(t)[(t[1:] >= grid[0]) & (t[:-1] <= grid[-1])].max() < 0.01,
+        "Incomplete body motion trace",
+    )
+    rates = np.rad2deg([np.interp(grid, t, a) for a in x[:, 1:3].T])
+    f = np.fft.rfftfreq(len(grid), 0.0015)
+    w = np.hanning(len(grid))
+    power = (abs(np.fft.rfft(w * rates)) ** 2).sum(axis=0) * 2 / (len(w) * (w @ w))
+    band = (f > 5) & (f < 100)
+    return {
+        "peakHz": float(f[np.argmax(power * band)]),
+        "motion5_100": float(np.sqrt(power[band].sum())),
+    }
+
+
+def rate_output_power(t, values):
+    """Mean 10–100 Hz control power across overlapping two-second windows."""
+    fs = (len(t) - 1) / np.ptp(t)
+    n = 2 * round(fs)
+    f = np.fft.rfftfreq(n, 1 / fs)
+    w = np.hanning(n)
+    frames = np.lib.stride_tricks.sliding_window_view(values, n)[:: n // 2]
+    power = (
+        np.mean(
+            abs(np.fft.rfft(w * (frames - frames.mean(axis=1, keepdims=True)))) ** 2,
+            axis=0,
+        )
+        * 2
+        / (n * (w @ w))
+    )
+    return power[(f >= 10) & (f < 100)].sum()
+
+
+def score(path, parameters, hz=1000):
     reader = DFReader.DFReader_binary(str(path))
 
     def rows(name):
@@ -81,7 +131,7 @@ def score(path, parameters):
     for key, value in (
         parameters
         | {
-            "SCHED_LOOP_RATE": 1000,
+            "SCHED_LOOP_RATE": hz,
             "SIM_RATE_HZ": 2000,
             "SIM_VICON_FAIL": 1,
             "SHOW_CTRL_RATE": 50,
@@ -105,7 +155,7 @@ def score(path, parameters):
     require(not vis.Ign.any() and not window("XKF4").FS.any(), "Estimator unhealthy")
     require(np.all(show.FF == 1), "Show feedforward inactive")
     require(window("ARM", 90, 110).ArmState[-1] == 0, "Missing final disarm")
-    require(abs(np.median(window("PM").LR) - 1000) < 2, "Unexpected loop rate")
+    require(abs(np.median(window("PM").LR) - hz) < 2, "Unexpected loop rate")
     plan = np.load(HERE / "reference.npz")["neu"]
     grid = np.arange(len(plan)) / 50
 
@@ -149,7 +199,19 @@ def score(path, parameters):
     pwm = np.column_stack(
         [np.interp(grid, clock(motors), motors[f"C{i}"]) for i in range(1, 5)]
     )
+    ang = window("ANG")
     return {
+        "attErr": rms(np.hypot(ang.DesRoll - ang.Roll, ang.DesPitch - ang.Pitch)),
+        "targetRMS": rms(np.hypot(rate.RDes, rate.PDes)),
+        "maxI": float(max(np.max(abs(window(axis).I)) for axis in ("PIDR", "PIDP"))),
+        "rpOutput": float(
+            np.sqrt(
+                sum(rate_output_power(clock(rate), x) for x in (rate.ROut, rate.POut))
+            )
+        ),
+        "pwmSpan": float(
+            np.ptp([motors[f"C{i}"].astype(float) for i in range(1, 5)], axis=0).max()
+        ),
         "straight95_mm": float(np.percentile(xy[legs], 95)),
         "hold_mm": float(np.mean(hold)),
         "hover_mm": rms(xy[mask(12.5, 22.5)]),
@@ -159,6 +221,14 @@ def score(path, parameters):
         "rate_dps": rms(np.hypot(rate.RDes - rate.R, rate.PDes - rate.P)),
         "spread_us": float(np.percentile(np.ptp(pwm[mask(12, 90)], axis=1), 95)),
         "output_p99": float(np.percentile(abs(output), 99)),
+        "loop": float(np.median(window("PM").LR)),
+        "vbatt": [float(x) for x in np.percentile(window("BAT").Volt, [1, 50, 99])],
+        "lift": [float(x) for x in np.percentile(window("MOTB").LiftMax, [1, 50, 99])],
+        "throttle": float(window("MOTB").ThrOut.max()),
+        "rate99": float(
+            np.percentile(np.hypot(rate.RDes - rate.R, rate.PDes - rate.P), 99)
+        ),
+        "maxTilt": float(np.max(np.hypot(window("ANG").Roll, window("ANG").Pitch))),
         "log_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         "roll_dps": rms(rate.RDes - rate.R),
         "pitch_dps": rms(rate.PDes - rate.P),
@@ -186,8 +256,12 @@ if __name__ == "__main__":
     folder = Path(sys.argv[1])
     case = json.loads((folder / "case.json").read_text())
     output = score(
-        folder / (folder / "logpath.txt").read_text().strip(), case["parameters"]
+        folder / (folder / "logpath.txt").read_text().strip(),
+        case["parameters"],
+        case.get("plant", {}).get("HZ", 1000),
     )
+    if case["profile"].startswith("rate_") or (folder / "imu.csv").exists():
+        output.update(body_motion(folder / "imu.csv"))
     results = json.dumps(case | {"metrics": output}, indent=2, allow_nan=False)
     (folder / "results.json").write_text(results + "\n")
     print(json.dumps(output, indent=2))

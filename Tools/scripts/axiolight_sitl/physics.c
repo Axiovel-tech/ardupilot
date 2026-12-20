@@ -26,7 +26,9 @@ int main(void)
            Lr = par("LVR", 32), Lp = par("LVP", 20), Dx = par("DX", .38), Dy = par("DY", .47),
            Dz = par("DZ", .4);
     double Tm = par("TM", .0183), td = par("TD", 0.), hov = par("HOV", .345), dist = par("DIST", .8),
-           fd = par("FD", 2.), expo = .38;
+           fd = par("FD", 2.), expo = par("EXPO", .38);
+    const double gain = par("GAIN", 1), sag = par("SAG", 0);
+    double voltage = sag ? 7.8 : 12.6, active = 0;
     srand((int)par("SEED", 1));
     // Controller-visible rotor vibration, independent of the disturbance RNG and rigid-body state.
     const double level = par("NOISE", 0), gx = par("GX", 1), gy = par("GY", 1), acc = par("ACC", 1);
@@ -83,6 +85,7 @@ int main(void)
         double dt = 1. / k.rate;
         if (k.n < last || last == 0) {
             t = 0;
+            active = 0;
             memset(p, 0, sizeof p);
             memset(v, 0, sizeof v);
             memset(w, 0, sizeof w);
@@ -98,6 +101,12 @@ int main(void)
         double ax = 0, ay = 0, az = -G;
         double R[3][3];
         if (!same) {
+            if (sag) {
+                if (p[2] < -0.05 || active > 0) {
+                    active += dt;
+                }
+                voltage = 7.8 - .22 * fmin(1, active / 2) - .43 * fmin(1, active / 90);
+            }
             for (int i = 0; i < 4; i++) {
                 double u = (k.pwm[i] - 1000.) / 1000.;
                 double x = (u - .15) / .8;
@@ -105,7 +114,10 @@ int main(void)
                     x = 0;
                 if (x > 1)
                     x = 1;
-                buf[bi][i] = expo * x * x + (1 - expo) * x;
+                if (sag) {
+                    x *= voltage / 8.4;
+                }
+                buf[bi][i] = gain * (expo * x * x + (1 - expo) * x);
                 if (k.pwm[i] < 1110)
                     buf[bi][i] = 0;
             }
@@ -196,9 +208,9 @@ int main(void)
         int n = snprintf(o, sizeof o,
                          "\n{\"timestamp\":%.6f,\"imu\":{\"gyro\":[%.8f,%.8f,%.8f],\"accel_body\":[%.6f,%.6f,"
                          "%.6f]},\"position\":[%.6f,%.6f,%.6f],\"quaternion\":[%.9f,%.9f,%.9f,%.9f],"
-                         "\"velocity\":[%.6f,%.6f,%.6f],\"battery\":{\"voltage\":12.6,\"current\":5.0}}\n",
+                         "\"velocity\":[%.6f,%.6f,%.6f],\"battery\":{\"voltage\":%.5f,\"current\":5.0}}\n",
                          t, imu[0], imu[1], imu[2], imu[3], imu[4], imu[5], p[0], p[1], p[2], q[0], q[1],
-                         q[2], q[3], v[0], v[1], v[2]);
+                         q[2], q[3], v[0], v[1], v[2], voltage);
         sendto(s, o, n, 0, (void *)&c, cl);
     }
 }

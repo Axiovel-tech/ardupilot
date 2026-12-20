@@ -21,6 +21,12 @@ from vehicle_test_suite import Test
 
 
 class GuardedCopter(AutoTestCopter):
+    def defaults_filepath(self):
+        defaults = super().defaults_filepath()
+        if STRESS[self.options.stress].get("SAG"):
+            defaults.append(str(HERE / "revb_battery.parm"))
+        return defaults
+
     def customise_SITL_commandline(self, customisations, **kw):
         kw["model"] = "JSON:127.0.0.1"
         return super().customise_SITL_commandline(customisations, **kw)
@@ -75,11 +81,13 @@ class GuardedCopter(AutoTestCopter):
         self.set_parameters(
             {
                 "SERIAL0_BAUD": 2000,
-                "SCHED_LOOP_RATE": 1000,
+                "SCHED_LOOP_RATE": STRESS[self.options.stress].get("HZ", 1000),
                 "LOG_FILE_BUFSIZE": 200,
                 "SIM_RATE_HZ": 2000,
             }
         )
+        if STRESS[self.options.stress].get("VONLY"):
+            self.set_parameter("BATT_MONITOR", 3)
         self.reboot_sitl()
         self.wait_ready_to_arm()
         conf = parameters(self.options.profile)
@@ -95,8 +103,10 @@ class GuardedCopter(AutoTestCopter):
             MOT_HOVER_LEARN=0,
             MOT_THST_HOVER=0.345,
             SIM_RATE_HZ=2000,
-            SCHED_LOOP_RATE=1000,
+            SCHED_LOOP_RATE=STRESS[self.options.stress].get("HZ", 1000),
         )
+        if STRESS[self.options.stress].get("SAG"):
+            conf.update(MOT_BAT_VOLT_MAX=8.4, MOT_BAT_VOLT_MIN=6.6)
         conf.update(
             WP_ACC=5,
             WP_ACC_Z=5,
@@ -183,6 +193,7 @@ def main():
                 "profile": args.profile,
                 "seed": args.seed,
                 "stress": args.stress,
+                "plant": STRESS[args.stress],
                 "speed": args.speed,
                 "parameters": parameters(args.profile),
             },

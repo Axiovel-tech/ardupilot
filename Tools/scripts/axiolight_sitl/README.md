@@ -16,7 +16,7 @@ SITL binary with GDMB SHOW support. From this directory run
 
 ```bash
 python3 -m unittest -v test_model
-./run.sh "$SITL" /tmp/base-31 --profile joint_base --seed 31 --speed 1
+./run.sh "$SITL" /tmp/base-31 --profile rate_draft --seed 31 --speed 1
 ./run.sh "$SITL" /tmp/board-31 --profile board --seed 31 --speed 1
 python3 compare.py /tmp/base-31 /tmp/board-31
 ```
@@ -30,12 +30,67 @@ The board profile reads the current [RevB defaults](../../../libraries/AP_HAL_Ch
 The simulation parameters in sitl.parm fill gaps for settings without explicit
 board overrides. Navigation, sensors and motors are configured in fly.py.
 
+## Delay-tolerant rate study
+
+[rate_gains.csv](rate_gains.csv) fixes the roll and pitch gains for 13 profiles.
+All use the same outer gains as `joint_low`. Add the `rate_` prefix to each case
+name. Use `rate_stock` for AVCopter-4.7 rate gains, `rate_draft` for the previous
+PR at 75518980da, `rate_i40` for the new board candidate and `rate_i50` for the
+higher-I alternative. The stock comparison changes only roll and pitch rates.
+
+[rate_study.csv](rate_study.csv) contains 164 runs including sustained
+oscillations. Replay any row using its profile, stress, seed and speed.
+Four attempts with telemetry gaps were repeated at lower speed. If disk
+latency interrupts simulated time, place the output in a fresh directory
+on an executable tmpfs with enough space and copy the results back afterwards.
+
+```bash
+./run.sh "$SITL" /tmp/draft-61 --profile rate_draft --stress h18 --seed 61 --speed 1
+./run.sh "$SITL" /tmp/i40-61 --profile rate_i40 --stress h18 --seed 61 --speed 1
+```
+
+The nominal rate error over seeds 61, 73 and 92 averaged 8.79, 5.95, 4.98
+and 4.39 degrees/s RMS for stock, draft, i40 and i50 respectively. At 400 Hz
+and 22 ms extra delay, i40 showed a growing 7 Hz peak. At 24 ms on seed 61
+both i40 and i50 oscillated severely. In the 1 kHz 24 ms probe i40 had
+5.88 degrees/s body motion versus 8.12 for i50. This tradeoff motivates
+i40 for bench evaluation. The injected delays are simulation probes.
+They cannot establish hardware operating limits.
+
+- `delayNN` and `hNN` insert NN milliseconds before motor lag at 1 kHz and
+  400 Hz respectively. `hz400` changes the scheduler alone.
+- `tough` and `tough12` combine the motor and vibration cases with 8 and
+  12 ms of delay. `h15strong` uses 15 ms at 400 Hz. `weakDist` uses reduced
+  authority, 24 ms motor lag, 8 ms added delay and triple disturbance
+  amplitude at 400 Hz.
+- `combined2` models 2S voltage sag with compensation, 0.88 thrust scale,
+  0.48 expo, 24 ms lag and 4 ms added delay. The voltage curve is synthetic.
+  revb_battery.parm is a simulation-only fixture with battery actions disabled.
+- `motion5_100` and `peakHz` use the central 70 seconds of active noiseless
+  body rates in imu.csv. The plant samples every third 2 kHz step. `rpOutput`
+  is 10–100 Hz roll/pitch controller RMS. `attErr` is attitude RMS in degrees,
+  `targetRMS` and `rate99` are desired RMS and p99 rate error in degrees/s,
+  `maxI` is the peak absolute integral contribution and `pwmSpan` the peak
+  instantaneous motor spread in microseconds.
+
+To repeat the linear screen, run rate_screen.py from a scratch directory.
+It writes rank-R.csv and rank-P.csv there. The included rate_inputs.npz
+freezes the upstream replay errors and vibration estimates for 19,440
+combinations per axis, plus fitted plant coefficients. The script tests
+six plant assumptions. It weights balanced replay error, worst replay error,
+relative drive noise and relative peak sensitivity at 8 ms by 55%, 15%,
+20% and 10%. Predicted margins guide selection only. Seed 23 screened
+closed-loop alternatives, including higher I beyond the initial grid.
+Seeds 61 and 92 compared finalists and seed 73 added disturbance and nominal
+checks. Seeds shift a shared vibration trace and vary disturbances. These
+are exploratory comparisons on a single simulated aircraft.
+
 ## Joint outer-loop study
 
 [joint_gains.csv](joint_gains.csv) freezes the 39 combinations of position P,
 velocity PID and FF, and down acceleration PID, FF and D_FF. Prefix the case
 name with `joint_` for the runner. `joint_base` is the first PR proposal.
-`joint_low` is the selected board configuration. `joint_mix` and `joint_jerk`
+`joint_low` freezes the selected outer gains with the previous rate gains. `joint_mix` and `joint_jerk`
 differ only in down acceleration D_FF. Some exploratory down velocity P
 values exceed the documented 10.0 upper bound. These are simulation cases.
 
