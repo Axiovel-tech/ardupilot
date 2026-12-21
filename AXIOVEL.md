@@ -75,19 +75,20 @@ Discord guidance does not. `AVCopter-4.6` is no longer supported
 
 ## Testing
 
-Of these, CI runs only `test_taglog`, `test_mavlink_receive`,
-`test_mavlink_frame_reads`, `VisionPosition`, `TagLog`, `DroneShowGdmb` and
-`DroneShowFollowFromPad`
+Of these, CI runs the unit tests and `VisionPosition`, `TagLog`,
+`DroneShowTakeoffTimes`, `DroneShowGdmb` and `DroneShowFollowFromPad`
 ([docs/axiovel-ci.md](docs/axiovel-ci.md)).
 Run what covers your change and say in the PR what you ran.
 
 - Unit tests (GTest): `./waf configure --board sitl`, then
   `./waf --targets tests/<name>` and `build/sitl/tests/<name>`: `test_gdmb`
-  (reader against the golden vectors), `test_taglog` (tag telemetry frames
+  (reader against the golden vectors, takeoff and landing times), `test_taglog` (tag telemetry frames
   against the contract's vectors, truncated and random frames), `test_sdcard_ota`,
   `test_jitter_correction`, `test_baro_bmp581`, `test_mavlink_receive` and
   `test_mavlink_frame_reads` (MAVLink receive against byte-by-byte reads).
 - Autotests (`Tools/autotest/autotest.py build.Copter test.Copter.<name>`):
+  `DroneShowTakeoffTimes` (the takeoff time announced for generated `.gdmb`
+  shows, one of them flown),
   `DroneShowGdmb` (a certified `.gdmb` flown in SHOW mode; its fixture is
   one drone of axio-e2e's `specs/shows/quartet.gdm`), `DroneShowTakeoffPadSink`,
   `DroneShowFollowFromPad` (takeoff with `SHOW_FOLLOW_ALT`, same fixture),
