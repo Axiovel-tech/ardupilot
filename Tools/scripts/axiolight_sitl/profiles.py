@@ -24,16 +24,22 @@ def gains(filename):
 RATES = gains("rate_gains.csv")
 JOINT = gains("joint_gains.csv")
 
+# Every study flew with the vertical acceleration slew limiter.
+LIMITER = {"PSC_D_ACC_SMAX": 0.08}
+
 # Both historical studies predate the delay-tolerant rate tune.
 PROFILES = {
-    name: RATES["draft"] | JOINT["base"] | overrides
+    name: LIMITER | RATES["draft"] | JOINT["base"] | overrides
     for name, overrides in json.loads((HERE / "profiles.json").read_text()).items()
 }
 PROFILES.update(
-    {"joint_" + name: RATES["draft"] | values for name, values in JOINT.items()}
+    {
+        "joint_" + name: LIMITER | RATES["draft"] | values
+        for name, values in JOINT.items()
+    }
 )
 PROFILES.update(
-    {"rate_" + name: JOINT["low"] | values for name, values in RATES.items()}
+    {"rate_" + name: LIMITER | JOINT["low"] | values for name, values in RATES.items()}
 )
 PROFILES["board"] = {}
 STRESS = {

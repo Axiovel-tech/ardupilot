@@ -10,7 +10,7 @@ import numpy as np
 
 from compare import compare
 from noise import covariance, generate
-from profiles import HERE, JOINT, RATES, STRESS, parameters
+from profiles import HERE, JOINT, PROFILES, RATES, STRESS, parameters
 from score import body_motion, rate_output_power, vertical_output_bands
 from stops import GAINS, measure, read, settle, summary
 from vertical_model import pilot_demand, response
@@ -165,10 +165,16 @@ class ModelTest(unittest.TestCase):
 
     def test_profiles(self):
         board = parameters("board")
-        self.assertEqual(board, parameters("rate_i40"))
+        self.assertEqual(
+            [board[k] for k in ("PSC_D_ACC_SMAX", "PSC_D_ACC_P")], [0, 0.04]
+        )
+        limited = {"PSC_D_ACC_SMAX": 0.08, "PSC_D_ACC_P": 0.055}
+        self.assertEqual(board | limited, parameters("rate_i40"))
+        for name in PROFILES.keys() - {"board"}:
+            self.assertEqual(parameters(name)["PSC_D_ACC_SMAX"], 0.08, name)
         self.assertEqual(parameters("rate_draft"), parameters("joint_low"))
         for name, rates in RATES.items():
-            self.assertEqual(parameters("rate_" + name), board | rates)
+            self.assertEqual(parameters("rate_" + name), board | limited | rates)
         for axis in ("RLL", "PIT"):
             self.assertEqual(
                 [board[f"ATC_RAT_{axis}_{k}"] for k in ("P", "I", "D", "FF", "D_FF")],

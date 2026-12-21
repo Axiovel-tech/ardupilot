@@ -35,7 +35,7 @@ board overrides. Navigation, sensors and motors are configured in fly.py.
 [rate_gains.csv](rate_gains.csv) fixes the roll and pitch gains for 13 profiles.
 All use the same outer gains as `joint_low`. Add the `rate_` prefix to each case
 name. Use `rate_stock` for AVCopter-4.7 rate gains, `rate_draft` for the previous
-PR at 75518980da, `rate_i40` for the new board candidate and `rate_i50` for the
+PR at 75518980da, `rate_i40` for the board's rate gains and `rate_i50` for the
 higher-I alternative. The stock comparison changes only roll and pitch rates.
 
 [rate_study.csv](rate_study.csv) contains 164 runs including sustained
@@ -93,7 +93,7 @@ logs of aircraft and simulator alike, so both are scored the same way.
 
 ```bash
 ./run.sh "$SITL" /tmp/stops-31 --stress flown --seed 31 --speed 3 \
-    --throttle "$PWD/loiter_stops.npz" --set PSC_D_ACC_SMAX=0 PSC_D_ACC_P=0.04
+    --throttle "$PWD/loiter_stops.npz"
 python3 stops.py "$LOG"
 python3 vertical_model.py loiter_stops.npz --scale 1
 ```
@@ -110,6 +110,9 @@ vertical_model.py contains both. With the simulator's plant constants and the
 logged scale it reproduces the recorded stops without fitting. Removing either
 part removes the ringing. The model cannot predict the scale itself, which
 also depends on vibration. Use SITL for that.
+
+The board turns the limiter off and lowers acceleration P. Add `--profile
+rate_i40` for the gains with the limiter. All study profiles keep it at 0.08.
 
 Median swings of climb speed past the target after a stop, in mm/s:
 
