@@ -88,6 +88,12 @@ jobs:
             test.Copter.DroneShowFollowFromPad \
             test.Copter.DroneShowShutdownBlackout
 
+      - name: Run the show schedule check
+        shell: bash
+        run: |
+          PATH="/github/home/.local/bin:$PATH"
+          python3 Tools/scripts/show_schedule_sitl.py build/sitl/bin/arducopter /tmp/show-schedule
+
       - name: Run the AP_TagLog unit test
         shell: bash
         run: |
