@@ -333,9 +333,10 @@ bool AC_DroneShowManager::_load_show_file_from_storage()
                 // The show hash identifies the show on the ground (spec §3.3)
                 const uint8_t* hash = _gdmb_show.show_hash;
                 gcs().send_text(
-                    MAV_SEVERITY_INFO, "Loaded .gdmb show %02x%02x%02x%02x, %.1fs",
+                    MAV_SEVERITY_INFO, "Loaded .gdmb show %02x%02x%02x%02x, %.1fs, takeoff %.1fs",
                     hash[0], hash[1], hash[2], hash[3],
-                    static_cast<double>(_gdmb_show.duration_us * 1.0e-6f)
+                    static_cast<double>(_gdmb_show.duration_us * 1.0e-6f),
+                    static_cast<double>(get_takeoff_time_on_show_clock_sec())
                 );
             }
         }
@@ -434,6 +435,20 @@ bool AC_DroneShowManager::_recalculate_trajectory_properties()
     stats_calculator.takeoff_speed = get_takeoff_speed_m_sec() * 1000.0f; /* [mm/s] */
     stats_calculator.acceleration = get_takeoff_acceleration_m_ss() * 1000.0f; /* [mm/s/s] */
     
+    if (is_gdmb_show_loaded())
+    {
+        // The takeoff and landing times of a .gdmb show come from its own curve
+        // below. libskybrush solves for them in binary32, which overflows and
+        // misses the crossing on pieces of the copy that are parabolas but for
+        // the rounding to millimetres.
+        sb_trajectory_stats_calculator_set_components(
+            &stats_calculator,
+            static_cast<sb_trajectory_stat_components_t>(
+                SB_TRAJECTORY_STATS_DURATION | SB_TRAJECTORY_STATS_START_END_DISTANCE
+            )
+        );
+    }
+
     // Rewind the show controller to the start of the show
     if (sb_show_controller_update_time_msec(&_show_controller, 0) != SB_SUCCESS)
     {
@@ -453,10 +468,14 @@ bool AC_DroneShowManager::_recalculate_trajectory_properties()
         success = true;
     }
 
+    const float min_ascent_mm = stats_calculator.min_ascent;
     const float preferred_descent_mm = stats_calculator.preferred_descent;
+    const float climb_duration_sec = sb_get_travel_time_for_distance(
+        min_ascent_mm, stats_calculator.takeoff_speed, stats_calculator.acceleration
+    );
     sb_trajectory_stats_calculator_destroy(&stats_calculator);
 
-    if (success)
+    if (success && !is_gdmb_show_loaded())
     {
         // Moment when the trajectory leaves the ground, for a show followed
         // from the pad. An infinite acceleration and a speed of 1 km/s make
@@ -470,6 +489,27 @@ bool AC_DroneShowManager::_recalculate_trajectory_properties()
             // The drone spends the lead time on the pad bringing its thrust up,
             // and it never takes off before the scheduled start of the show
             _liftoff_time_sec = MAX(left_ground_at_sec - get_liftoff_lead_time_sec(), 0.0f);
+        }
+    }
+
+    if (success && is_gdmb_show_loaded())
+    {
+        constexpr uint32_t STEP_US = 10000;
+        uint32_t climb_us;
+
+        if (gdmb_show_climb_time(&_gdmb_show, LIFTOFF_ASCENT_THRESHOLD_METERS, STEP_US, &climb_us) == GDMB_OK)
+        {
+            _liftoff_time_sec = MAX(climb_us * 1.0e-6f - get_liftoff_lead_time_sec(), 0.0f);
+        }
+
+        if (
+            isfinite(climb_duration_sec) &&
+            gdmb_show_climb_time(&_gdmb_show, min_ascent_mm * 1.0e-3f, STEP_US, &climb_us) == GDMB_OK
+        ) {
+            _trajectory_stats.earliest_above_sec = climb_us * 1.0e-6f;
+            _trajectory_stats.takeoff_time_sec = _trajectory_stats.earliest_above_sec - climb_duration_sec;
+        } else {
+            success = false;
         }
     }
 
