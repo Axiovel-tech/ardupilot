@@ -52,6 +52,9 @@ class Rig:
             (root / "Tools/autotest/default_params/copter.parm").read_text()
             + "\nSHOW_SYNC_MODE 2\nLOG_DISARMED 1\n"
         )
+        # What a passed start still locks depends on the length of the loaded show
+        (run_dir / "axio").mkdir()
+        shutil.copy(root / "Tools/autotest/ArduCopter_Tests/DroneShowGdmb/quartet-d001.gdmb", run_dir / "axio/show.bin")
         self.proc = subprocess.Popen(
             [binary, "--model", "+", "--speedup", "1", "--defaults", str(defaults),
              "-I", str(instance), "--home", "41.0,2.0,100,0"],
@@ -110,6 +113,11 @@ class Rig:
 
     def schedule(self, schedule_id: int, start_us: int) -> None:
         self._send16(struct.pack("<BHQB", SCHEDULE, schedule_id, start_us, 0))
+
+    def authorize(self, granted: bool) -> None:
+        with self.lock:
+            self.mav.mav.param_set_send(self.mav.target_system, self.mav.target_component, b"SHOW_START_AUTH",
+                                        float(granted), mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
 
     def fresh_echo(self, after: float | None = None, timeout: float = 5.0) -> Echo:
         after = time.monotonic() if after is None else after
@@ -264,6 +272,27 @@ def main() -> int:
         # Frozen after the step: internal start = start12 mapped with the new
         # offset, so the echo through the same offset returns start12
         check("confirmed 30 ms step followed before the commit", e.schedule_id == 12 and e.flags & COMMITTED and abs(e.start - start12) < 2000, f"{e} off {e.start - start12} us")
+        rig.schedule(13, 0)
+        time.sleep(1.0)
+
+        # An authorized start stays in place once it passed. When the
+        # authorization is revoked, the drone takes the next start.
+        rig.authorize(True)
+        start14 = rig.cluster_us() + 12_000_000
+        rig.schedule(14, start14)
+        time.sleep(13.0)
+        rig.schedule(15, 0)
+        e = rig.fresh_echo()
+        check("clear after an authorized start ignored", e.schedule_id == 14 and e.flags & COMMITTED, f"{e}")
+        rig.authorize(False)
+        time.sleep(1.0)
+        rig.schedule(15, 0)
+        e = rig.fresh_echo()
+        check("cleared once the authorization is revoked", e.schedule_id == 15 and not e.flags & HAS_START, f"{e}")
+        start16 = rig.cluster_us() + 15_000_000
+        rig.schedule(16, start16)
+        e = rig.fresh_echo()
+        check("the next start taken before the end of the aborted show", e.schedule_id == 16 and e.start == start16, f"{e}")
     finally:
         rig.close()
     print(f"{check.failed} failed")
