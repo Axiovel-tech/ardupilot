@@ -10,7 +10,7 @@ and reviewer sign-off before merge. Existing stored settings may override defaul
 ## Reproduce a paired trial
 
 Use Linux with Bubblewrap (unprivileged user and network namespaces enabled),
-a C compiler, Python 3.10+, NumPy and this checkout's Copter AutoTest dependencies
+a C compiler, Python 3.10+, NumPy, SciPy and this checkout's Copter AutoTest dependencies
 including pymavlink. Activate the environment first. Provide a trusted AVCopter
 SITL binary with GDMB SHOW support. From this directory run
 
@@ -84,6 +84,48 @@ closed-loop alternatives, including higher I beyond the initial grid.
 Seeds 61 and 92 compared finalists and seed 73 added disturbance and nominal
 checks. Seeds shift a shared vibration trace and vary disturbances. These
 are exploratory comparisons on a single simulated aircraft.
+
+## Vertical stops in Loiter
+
+`--throttle` replays recorded stick positions instead of flying the show, and
+stops.py measures how climb speed settles after each stop. It reads DataFlash
+logs of aircraft and simulator alike, so both are scored the same way.
+
+```bash
+./run.sh "$SITL" /tmp/stops-31 --stress flown --seed 31 --speed 3 \
+    --throttle "$PWD/loiter_stops.npz" --set PSC_D_ACC_SMAX=0 PSC_D_ACC_P=0.04
+python3 stops.py "$LOG"
+python3 vertical_model.py loiter_stops.npz --scale 1
+```
+
+Two parts of ArduPilot delay the vertical loop and make it ring after a stop:
+
+- `PSC_D_ACC_SMAX` scales acceleration P and D down when their output moves
+  fast. Vibration alone holds the scale near 0.6 in hover at 0.08. A stop
+  drops it to about 0.2. I and FF keep their full gain.
+- AC_PosControl always requests a 2 Hz filter on throttle, which adds a lag of
+  80 ms. No parameter changes it.
+
+vertical_model.py contains both. With the simulator's plant constants and the
+logged scale it reproduces the recorded stops without fitting. Removing either
+part removes the ringing. The model cannot predict the scale itself, which
+also depends on vibration. Use SITL for that.
+
+Median swings of climb speed past the target after a stop, in mm/s:
+
+| Gains | Source | Stops | First | Second | Third |
+|---|---|---:|---:|---:|---:|
+| SMAX 0.08, P 0.055 | D19 flight, used for calibration | 6 | 140 | 81 | 33 |
+| | SITL `flown`, 3 seeds | 21 | 146 | 79 | 36 |
+| SMAX 0, P 0.040 | D19 Loiter flight, not used for calibration | 4 | 60 | 9 | -3 |
+| | D19 second Loiter flight | 3 | 65 | 17 | 1 |
+| | SITL `flown`, 3 seeds | 21 | 65 | 4 | 0 |
+
+`flown` adds 8 ms of command delay and 1.7 times the accelerometer vibration at
+400 Hz. Both were chosen to match the first row. With `hz400` alone the ringing
+is too mild (110, 41, 10). The delay is an effective value for the vertical
+axis. It is not a measurement of any single component and has not been checked
+against roll and pitch. [vertical_study.csv](vertical_study.csv) lists the runs.
 
 ## Joint outer-loop study
 

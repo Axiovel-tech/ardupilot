@@ -19,4 +19,7 @@ bwrap --unshare-user --unshare-net --unshare-pid --unshare-ipc --die-with-parent
     --setenv PATH "$PATH" --setenv PYTHONDONTWRITEBYTECODE 1 --setenv OPENBLAS_NUM_THREADS 1 \
     --setenv OUTER "$(readlink /proc/self/ns/net)" \
     -- timeout 240 python3 -u "$here/fly.py" "$binary" "$@" 2>&1 | tee "$out/run.log"
-python3 "$here/score.py" "$out"
+case " $* " in
+    *" --throttle "*) python3 "$here/stops.py" "$out/$(cat "$out/logpath.txt")" ;;
+    *) python3 "$here/score.py" "$out" ;;
+esac

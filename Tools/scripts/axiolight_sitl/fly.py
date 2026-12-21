@@ -1,4 +1,4 @@
-"""Guard Check 90, one vehicle. Only run through run.sh."""
+"""Fly the show or replay Loiter throttle moves. Only run through run.sh."""
 
 import argparse
 import json
@@ -10,6 +10,8 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
+
+import numpy as np
 
 from noise import generate
 from profiles import AP, HERE, PROFILES, STRESS, parameters
@@ -90,7 +92,7 @@ class GuardedCopter(AutoTestCopter):
             self.set_parameter("BATT_MONITOR", 3)
         self.reboot_sitl()
         self.wait_ready_to_arm()
-        conf = parameters(self.options.profile)
+        conf = dict(self.options.parameters)
         conf.update(
             MOT_THST_EXPO=0.38,
             MOT_SPIN_MIN=0.15,
@@ -161,14 +163,50 @@ class GuardedCopter(AutoTestCopter):
         with open("sent.csv", "w") as record:
             self.install_message_hook(supply)
             try:
-                self.schedule_drone_show(20)
-                self.wait_armed(timeout=35)
-                self.wait_disarmed(timeout=130)
+                if self.options.throttle:
+                    self.replay_throttle()
+                else:
+                    self.schedule_drone_show(20)
+                    self.wait_armed(timeout=35)
+                    self.wait_disarmed(timeout=130)
                 Path("logpath.txt").write_text(str(self.current_onboard_log_filepath()))
             finally:
                 self.remove_message_hook(supply)
         self.change_mode("STABILIZE")
         self.context_pop()
+
+    def replay_throttle(self):
+        """Repeat recorded throttle stick positions in Loiter."""
+        with np.load(self.options.throttle) as flight:
+            stick = flight["stick"]
+        self.set_parameters(
+            {
+                "RC3_MIN": 988,
+                "RC3_MAX": 2011,
+                "RC3_TRIM": 988,
+                "THR_DZ": 100,
+                "PILOT_ACC_Z": 2.5,
+                "PILOT_SPD_UP": 2.5,
+                "PILOT_SPD_DN": 0,
+                "LOIT_OPTIONS": 1,
+            }
+        )
+        self.set_rc(3, 988)
+        self.change_mode("LOITER")
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+        self.set_rc(3, 1700)
+        self.wait_altitude(1.2, 4, relative=True, timeout=30)
+        self.set_rc(3, 1500)
+        self.delay_sim_time(8)
+        began = self.get_sim_time()
+        for offset, pwm in np.column_stack([stick[:, 0] - stick[0, 0], stick[:, 1]]):
+            while self.get_sim_time_cached() - began < offset:
+                self.assert_receive_message("SIM_STATE")
+            self.rc_queue.put({3: int(pwm)})
+        self.set_rc(3, 1500)
+        self.change_mode("LAND")
+        self.wait_disarmed(timeout=60)
 
 
 def main():
@@ -186,7 +224,17 @@ def main():
         "--seed", type=int, choices=range(1, 100), default=67, metavar="1..99"
     )
     parser.add_argument("--speed", type=int, choices=(1, 2, 3), default=3)
+    parser.add_argument(
+        "--throttle", type=Path, help="replay the stick of a flight saved by stops.py"
+    )
+    parser.add_argument(
+        "--set", nargs="*", default=[], metavar="NAME=VALUE", help="override gains"
+    )
     args = parser.parse_args()
+    overrides = {
+        name: float(value) for name, value in (item.split("=") for item in args.set)
+    }
+    args.parameters = parameters(args.profile) | overrides
     Path("case.json").write_text(
         json.dumps(
             {
@@ -195,7 +243,7 @@ def main():
                 "stress": args.stress,
                 "plant": STRESS[args.stress],
                 "speed": args.speed,
-                "parameters": parameters(args.profile),
+                "parameters": args.parameters,
             },
             indent=2,
         )

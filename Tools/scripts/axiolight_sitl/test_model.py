@@ -4,6 +4,7 @@ import csv
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -11,6 +12,8 @@ from compare import compare
 from noise import covariance, generate
 from profiles import HERE, JOINT, RATES, STRESS, parameters
 from score import body_motion, rate_output_power, vertical_output_bands
+from stops import GAINS, measure, read, settle, summary
+from vertical_model import pilot_demand, response
 
 
 class ModelTest(unittest.TestCase):
@@ -88,6 +91,49 @@ class ModelTest(unittest.TestCase):
             path.write_text("0,0,0,0,0,1,2000\n")
             with self.assertRaises(ValueError):
                 body_motion(path)
+
+    def test_settling_swings(self):
+        t = np.arange(-1, 1.4, 0.01)
+        ring = -0.1 * np.exp(-2 * t) * np.cos(2 * np.pi * t / 0.6) * (t > 0)
+        for direction in (1, -1):
+            stop = settle(t, ring * direction, 0 * t, direction)
+            self.assertAlmostEqual(stop["period_s"], 0.6, delta=0.02)
+            self.assertAlmostEqual(
+                stop["swing2_mm_s"] / stop["swing3_mm_s"], np.exp(0.6), delta=0.05
+            )
+
+    def test_limiter_and_throttle_filter_explain_the_recorded_wobble(self):
+        flight = read(HERE / "loiter_stops.npz")
+        flown = summary(measure(flight))
+        gain = dict(zip(GAINS, flight["gains"]))
+        demand = pilot_demand(flight)
+        modelled = response(demand, gain)
+        for key, tolerance in (
+            ("swing1_mm_s", 20),
+            ("swing2_mm_s", 25),
+            ("swing3_mm_s", 10),
+            ("period_s", 0.05),
+        ):
+            self.assertAlmostEqual(modelled[key], flown[key], delta=tolerance)
+        without_limiter = response(demand, gain, scale=1)
+        self.assertLess(without_limiter["swing2_mm_s"], 0.1 * flown["swing2_mm_s"])
+        with mock.patch("vertical_model.THROTTLE_FILTER_HZ", 1000):
+            without_filter = response(demand, gain)
+        self.assertLess(without_filter["swing2_mm_s"], 0.1 * flown["swing2_mm_s"])
+
+    def test_vertical_study_pairs_every_condition(self):
+        with (HERE / "vertical_study.csv").open() as stream:
+            rows = list(csv.DictReader(stream))
+        pairs = {}
+        for row in rows:
+            self.assertIn(row["stress"], STRESS)
+            self.assertRegex(row["log_sha256"], r"^[0-9a-f]{64}$")
+            pairs.setdefault((row["stress"], row["seed"]), {})[
+                float(row["PSC_D_ACC_SMAX"])
+            ] = float(row["swing2_mm_s"])
+        for limits in pairs.values():
+            self.assertEqual(set(limits), {0, 0.08})
+            self.assertLess(limits[0], 0.2 * limits[0.08])
 
     def test_joint_results(self):
         with (HERE / "joint_study.csv").open() as stream:

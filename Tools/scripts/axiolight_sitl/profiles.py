@@ -43,6 +43,7 @@ STRESS = {
     "quiet": {"ACC": 0.6},
     "vision": {},
     "hz400": {"HZ": 400},
+    "flown": {"HZ": 400, "ACC": 1.7, "TD": 0.008},
     "combined2": {
         "SAG": 1,
         "GAIN": 0.88,
