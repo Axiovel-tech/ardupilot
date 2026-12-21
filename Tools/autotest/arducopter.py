@@ -13748,7 +13748,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         return bytes(data)
 
     def DroneShowTakeoffTimes(self):
-        '''the takeoff time that a .gdmb show announces when it is loaded is the one of its trajectory'''
+        '''a .gdmb show takes off when its trajectory does, for climbs that are hard to solve'''
         hold_s = 1.5
         # (height, climb time): takeoffs whose crossing of 2 cm or of 1 m a cubic root finder in binary32
         # misses, taking the landing for the takeoff or finding none, then ordinary ones
@@ -13801,8 +13801,34 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.run_cmd(mavutil.mavlink.MAV_CMD_USER_1, p1=0, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
             self.wait_statustext("Show rejected: takeoff or landing time invalid", check_context=True, timeout=5)
             self.context_pop()
+
+            self.start_subtest("The first of the climbs, flown from the pad")
+            height, climb_s = climbs[0]
+            with open(slot, "wb") as f:
+                f.write(self.drone_show_gdmb_climb(height, climb_s, hold_s))
+            self.wait_ready_to_arm()
+            here = self.assert_receive_message('GLOBAL_POSITION_INT')
+            self.set_parameters({
+                "SHOW_FOLLOW_ALT": 0.2,
+                "SHOW_ORIGIN_LAT": here.lat,
+                "SHOW_ORIGIN_LNG": here.lon,
+                "SHOW_ORIENTATION": 0,
+            })
+            self.reboot_sitl()
+            self.wait_ready_to_arm()
+            self.schedule_drone_show(20)
+            self.wait_armed(timeout=30)
+            self.wait_altitude(height - 0.2, height + 0.2, relative=True, timeout=30)
+            self.wait_disarmed(timeout=60)
+            report = self.drone_show_liftoff_report()
+            expected = crossing(height, climb_s, 0.02) - lead
+            self.progress("Takeoff at %.2f s on the show clock, expected %.2f s" % (report["takeoff_clock"], expected))
+            if abs(report["takeoff_clock"] - expected) > 0.2 or report["t_performing"] is None:
+                raise NotAchievedException("Takeoff at %.2f s, expected %.2f s, then stages %s" %
+                                           (report["takeoff_clock"], expected, str(report["stages_after_takeoff"])))
         finally:
             os.remove(slot)
+            self.disarm_vehicle(force=True)
             self.context_pop()
             self.reboot_sitl()
 

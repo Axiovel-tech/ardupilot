@@ -18,7 +18,7 @@ coordinated change with AxioStack.
 ## What CI does not test
 
 - Whether real shows load. `DroneShowTakeoffTimes` loads a handful of generated
-  shows; how the firmware reads a file depends on its numbers, so every drone
+  shows and flies one; how the firmware reads a file depends on its numbers, so every drone
   of a real show has to be loaded too (axio-showkit's `showkit loadcheck`).
 - SHOW mode is flown with one show file only. `DroneShowGdmb` flies a certified `.gdmb` from
   the show slot to the landing (the show identity, feed-forward, the desired

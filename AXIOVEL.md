@@ -88,7 +88,7 @@ Run what covers your change and say in the PR what you ran.
   `test_mavlink_frame_reads` (MAVLink receive against byte-by-byte reads).
 - Autotests (`Tools/autotest/autotest.py build.Copter test.Copter.<name>`):
   `DroneShowTakeoffTimes` (the takeoff time announced for generated `.gdmb`
-  shows, without flying them),
+  shows, one of them flown),
   `DroneShowGdmb` (a certified `.gdmb` flown in SHOW mode; its fixture is
   one drone of axio-e2e's `specs/shows/quartet.gdm`), `DroneShowTakeoffPadSink`,
   `DroneShowFollowFromPad` (takeoff with `SHOW_FOLLOW_ALT`, same fixture),
