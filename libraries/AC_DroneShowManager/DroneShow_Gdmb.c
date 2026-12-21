@@ -1811,6 +1811,49 @@ gdmb_error_t gdmb_show_landing_time(const gdmb_show_t* show, gdmb_real_t xy_thre
     return GDMB_OK;
 }
 
+gdmb_error_t gdmb_show_climb_time(const gdmb_show_t* show, gdmb_real_t height_m,
+    uint32_t step_us, uint32_t* climb_us)
+{
+    gdmb_state_t cur;
+    int64_t t, lo, hi;
+    gdmb_real_t target;
+
+    if (!gdmb_show_is_loaded(show) || step_us == 0 || climb_us == NULL) {
+        return GDMB_E_INVALID;
+    }
+
+    /* One grid step of slack: a show may level off exactly at height_m */
+    target = (gdmb_real_t)(show->start[2] - 1) / POS_SCALE + height_m;
+
+    lo = 0;
+    hi = -1;
+    for (t = 0; hi < 0; t += step_us) {
+        if (t > (int64_t)show->duration_us) {
+            t = show->duration_us;
+        }
+        gdmb_show_evaluate(show, t, &cur);
+        if (cur.p[2] >= target) {
+            hi = t;
+        } else if (t == (int64_t)show->duration_us) {
+            return GDMB_E_INVALID;
+        } else {
+            lo = t;
+        }
+    }
+
+    while (hi - lo > 1) {
+        int64_t mid = lo + (hi - lo) / 2;
+        gdmb_show_evaluate(show, mid, &cur);
+        if (cur.p[2] >= target) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    *climb_us = (uint32_t)hi;
+    return GDMB_OK;
+}
+
 bool gdmb_show_has_inverted_flat(const gdmb_show_t* show)
 {
     uint32_t i;

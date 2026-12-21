@@ -18,6 +18,7 @@ import time
 import numpy
 import pathlib
 import re
+import zlib
 
 from pymavlink import quaternion
 from pymavlink import mavutil
@@ -13731,6 +13732,70 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         with open(os.path.join("axio", "show.bin"), "wb") as f:
             f.write(data)
 
+    def drone_show_gdmb_climb(self, height_m, climb_s, hold_s=1.5):
+        '''returns a .gdmb show (AxioStack contracts/gdm-format.md) that waits for hold_s, climbs
+        straight up to height_m with a rest-to-rest quintic of climb_s, holds and lands'''
+        def segment(duration_s, *heights):
+            return (struct.pack("<HI", len(heights) << 6, int(duration_s * 1e6)) +
+                    b"".join(struct.pack("<i", round(h * 1e4)) for h in heights))
+        h = height_m
+        payload = (struct.pack("<4i", 0, 0, 0, 0) + segment(hold_s) + segment(climb_s, 0, 0, h, h, h) +
+                   segment(8) + segment(6, h, h, 0, 0, 0) + segment(0.5))
+        data = bytearray(b"GDMB" + struct.pack("<BBHI", 1, 1, 48, 0) + bytes(32) + struct.pack("<I", 0) +
+                         struct.pack("<BBI", 1, 0, len(payload)) + payload)
+        # AP's CRC32: zlib's without the final and the initial inversion
+        data[8:12] = struct.pack("<I", zlib.crc32(data, 0xFFFFFFFF) ^ 0xFFFFFFFF)
+        return bytes(data)
+
+    def DroneShowTakeoffTimes(self):
+        '''the takeoff time that a .gdmb show announces when it is loaded is the one of its trajectory'''
+        hold_s = 1.5
+        # (height, climb time): takeoffs whose crossing of 2 cm or of 1 m a cubic root finder in binary32
+        # misses, taking the landing for the takeoff or finding none, then ordinary ones
+        climbs = [(1.2, 4.25), (1.1, 4.0), (1.1, 4.75), (1.5, 2.0), (2.5, 3.0), (4.0, 5.0)]
+
+        def crossing(height, climb_s, threshold):
+            '''show time at which the climb passes threshold'''
+            low, high = 0.0, 1.0
+            for _ in range(40):
+                s = (low + high) / 2
+                if height * s**3 * (10 - 15 * s + 6 * s * s) < threshold:
+                    low = s
+                else:
+                    high = s
+            return hold_s + high * climb_s
+
+        self.context_push()
+        os.makedirs("axio", exist_ok=True)
+        slot = os.path.join("axio", "show.bin")
+        try:
+            self.set_parameter("SHOW_TAKEOFF_ALT", 1)
+            lead = 2 * self.get_parameter("MOT_SPOOL_TIME")
+            for height, climb_s in climbs:
+                with open(slot, "wb") as f:
+                    f.write(self.drone_show_gdmb_climb(height, climb_s, hold_s))
+                pad = crossing(height, climb_s, 0.02) - lead
+                top = crossing(height, climb_s, 1)
+                # followed from the pad: the liftoff less the lead time; else some seconds before 1 m
+                for follow_alt, earliest, latest in (0.2, pad - 0.1, pad + 0.1), (0, 0, top):
+                    self.set_parameter("SHOW_FOLLOW_ALT", follow_alt)
+                    self.context_push()
+                    self.context_collect("STATUSTEXT")
+                    self.run_cmd(mavutil.mavlink.MAV_CMD_USER_1, p1=0)
+                    loaded = self.wait_statustext(r"Loaded .gdmb show .*, takeoff ", regex=True,
+                                                  check_context=True, timeout=5)
+                    takeoff = float(loaded.text.split("takeoff ")[1].rstrip("s"))
+                    self.context_pop()
+                    self.progress("%.1f m in %.2f s, SHOW_FOLLOW_ALT %.1f: takeoff at %.1f s, expected %.2f to %.2f s" %
+                                  (height, climb_s, follow_alt, takeoff, earliest, latest))
+                    if takeoff < earliest - 0.05 or takeoff > latest + 0.05:
+                        raise NotAchievedException("Takeoff at %.1f s, expected %.2f to %.2f s" %
+                                                   (takeoff, earliest, latest))
+        finally:
+            os.remove(slot)
+            self.context_pop()
+            self.reboot_sitl()
+
     def schedule_drone_show(self, lead_time, authorize=True):
         '''schedule the show lead_time seconds from now (GPS time of week) and authorize it.
         Returns the Unix time of the start.'''
@@ -14387,6 +14452,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.BodyFrameOdom,
              self.GPSViconSwitching,
              self.DroneShowTakeoffPadSink,
+             self.DroneShowTakeoffTimes,
              self.DroneShowGdmb,
              self.DroneShowFollowFromPad,
              self.DroneShowShutdownBlackout,
