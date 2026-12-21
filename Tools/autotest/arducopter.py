@@ -13936,6 +13936,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "SHOW_ORIGIN_LNG": int(round(origin.lng * 1e7)),
             "SHOW_ORIENTATION": 0,
             "SHOW_TAKEOFF_ALT": 1,  # the AXIOLIGHT-REVB default, the show's own takeoff height
+            # the logged position is up to one period old: 7 cm of path at the default 10 Hz, 2 cm at 50 Hz
+            "SHOW_CTRL_RATE": 50,
             "SHOW_OPTIONS": 8,  # SHRF
         })
         self.reboot_sitl()
