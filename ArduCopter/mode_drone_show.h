@@ -163,6 +163,7 @@ private:
     void notify_start_time_changed();
     bool send_guided_mode_command_during_performance() WARN_IF_UNUSED;
     bool start_motors_if_not_running() WARN_IF_UNUSED;
+    void stop_motors_if_started();
     bool try_to_update_home_position();
     bool try_to_start_motors_if_prepared_to_take_off();
 

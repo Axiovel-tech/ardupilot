@@ -475,6 +475,10 @@ void ModeDroneShow::wait_for_start_time_run()
             // done the preflight calibration and haven't set the home position.
             _preflight_calibration_done = false;
             _home_position_set = false;
+
+            // If we have started the motors already, the start was cleared or
+            // moved after that
+            stop_motors_if_started();
         }
 
         // Handle starting or stopping the motors depending on the authorization
@@ -512,13 +516,7 @@ void ModeDroneShow::wait_for_start_time_run()
             // may still be running in this case, but in this case they were
             // started by the operator with a MAVLink command for testing
             // purposes.
-            if (_motors_started) {
-                if (AP::arming().is_armed()) {
-                    AP::arming().disarm(AP_Arming::Method::SCRIPTING);
-                }
-
-                _motors_started = false;
-            }
+            stop_motors_if_started();
 
             // If we are authorized to test the lights, check whether it is
             // time to start the test
@@ -1388,6 +1386,19 @@ bool ModeDroneShow::start_motors_if_not_running()
     }
 
     return success;
+}
+
+// Stops the motors if they were started for the takeoff of the show, so that
+// the next start can start them again
+void ModeDroneShow::stop_motors_if_started()
+{
+    if (_motors_started) {
+        if (AP::arming().is_armed()) {
+            AP::arming().disarm(AP_Arming::Method::SCRIPTING);
+        }
+
+        _motors_started = false;
+    }
 }
 
 // Starts the motors before the show if they are not running already, after

@@ -13829,6 +13829,36 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.context_pop()
             self.reboot_sitl()
 
+    def DroneShowAbortAndRestart(self):
+        '''a show start that is cleared after arming stops the motors, and the next start arms again'''
+        self.context_push()
+        self.wait_ready_to_arm()
+        here = self.assert_receive_message('GLOBAL_POSITION_INT')
+        self.write_drone_show_file([(5, 0, 0, 0), (2, 0, 0, 2), (10, 0, 0, 2), (4, 0, 0, 0)])
+        self.set_parameters({
+            "SHOW_TAKEOFF_ALT": 1,
+            "SHOW_ORIGIN_LAT": here.lat,
+            "SHOW_ORIGIN_LNG": here.lon,
+            "SHOW_ORIENTATION": 0,
+        })
+        self.reboot_sitl()
+        self.wait_ready_to_arm()
+        try:
+            self.schedule_drone_show(20)
+            self.wait_armed(timeout=30)
+            # the start is cleared, the authorization stays
+            self.set_parameter("SHOW_START_TIME", -1)
+            self.wait_disarmed(timeout=3)
+            self.schedule_drone_show(20)
+            self.wait_armed(timeout=30)
+            self.set_parameter("SHOW_START_AUTH", 0)
+            self.wait_disarmed(timeout=3)
+        finally:
+            os.remove(os.path.join("axio", "show.bin"))
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
     def DroneShowGdmb(self):
         '''fly a certified .gdmb in SHOW mode to the landing and track it'''
         # Drone d001 of QUARTET as axio-e2e flies it (specs/shows/quartet.gdm),
@@ -14387,6 +14417,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.BodyFrameOdom,
              self.GPSViconSwitching,
              self.DroneShowTakeoffPadSink,
+             self.DroneShowAbortAndRestart,
              self.DroneShowGdmb,
              self.DroneShowFollowFromPad,
              self.DroneShowShutdownBlackout,
