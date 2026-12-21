@@ -151,7 +151,7 @@ check.failed = 0
 
 
 def main() -> int:
-    binary, run_dir = sys.argv[1], Path(sys.argv[2])
+    binary, run_dir = str(Path(sys.argv[1]).resolve()), Path(sys.argv[2]).resolve()
     instance = int(sys.argv[3]) if len(sys.argv) > 3 else 9
     rig = Rig(binary, run_dir, instance)
     try:
