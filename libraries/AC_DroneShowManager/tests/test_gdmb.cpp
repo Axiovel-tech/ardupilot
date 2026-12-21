@@ -460,8 +460,8 @@ TEST(Gdmb, climb_time_is_the_first_crossing)
                 EXPECT_LT(climb_us, 1500000u + climb_ms * 1000);
                 ASSERT_EQ(GDMB_OK, gdmb_show_evaluate(&s.show, int64_t(climb_us) - 1, &before));
                 ASSERT_EQ(GDMB_OK, gdmb_show_evaluate(&s.show, climb_us, &at));
-                EXPECT_LT(before.p[2], 0.1 + height - 0.0001 + 1e-9);
-                EXPECT_GE(at.p[2], 0.1 + height - 0.0001 - 1e-9);
+                EXPECT_LT(before.p[2], 0.1 + height - 0.001 + 1e-9);
+                EXPECT_GE(at.p[2], 0.1 + height - 0.001 - 1e-9);
             }
         }
     }
@@ -483,7 +483,7 @@ TEST(Gdmb, climb_time_at_and_below_the_ceiling)
 
     uint32_t climb_us;
     ASSERT_EQ(GDMB_OK, gdmb_show_climb_time(&s.show, 1.0, 10000, &climb_us));
-    EXPECT_GT(climb_us, 2800000u);
+    EXPECT_GT(climb_us, 2700000u);
     EXPECT_LE(climb_us, 3000000u);
     EXPECT_EQ(GDMB_E_INVALID, gdmb_show_climb_time(&s.show, 1.01, 10000, &climb_us));
     EXPECT_EQ(GDMB_E_INVALID, gdmb_show_climb_time(&s.show, 1.0, 0, &climb_us));

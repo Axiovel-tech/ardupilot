@@ -13776,8 +13776,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                     f.write(self.drone_show_gdmb_climb(height, climb_s, hold_s))
                 pad = crossing(height, climb_s, 0.02) - lead
                 top = crossing(height, climb_s, 1)
-                # followed from the pad: the liftoff less the lead time; else some seconds before 1 m
-                for follow_alt, earliest, latest in (0.2, pad - 0.1, pad + 0.1), (0, 0, top):
+                # followed from the pad: the liftoff less the lead time; else 1 m less the time that the drone
+                # takes to climb there by itself (2 s at the default 1 m/s/s) and to spool up
+                own = max(top - 2 - lead / 2, 0)
+                for follow_alt, expected in (0.2, pad), (0, own):
                     self.set_parameter("SHOW_FOLLOW_ALT", follow_alt)
                     self.context_push()
                     self.context_collect("STATUSTEXT")
@@ -13786,11 +13788,19 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                                                   check_context=True, timeout=5)
                     takeoff = float(loaded.text.split("takeoff ")[1].rstrip("s"))
                     self.context_pop()
-                    self.progress("%.1f m in %.2f s, SHOW_FOLLOW_ALT %.1f: takeoff at %.1f s, expected %.2f to %.2f s" %
-                                  (height, climb_s, follow_alt, takeoff, earliest, latest))
-                    if takeoff < earliest - 0.05 or takeoff > latest + 0.05:
-                        raise NotAchievedException("Takeoff at %.1f s, expected %.2f to %.2f s" %
-                                                   (takeoff, earliest, latest))
+                    self.progress("%.1f m in %.2f s, SHOW_FOLLOW_ALT %.1f: takeoff at %.1f s, expected %.2f s" %
+                                  (height, climb_s, follow_alt, takeoff, expected))
+                    if abs(takeoff - expected) > 0.15:
+                        raise NotAchievedException("Takeoff at %.1f s, expected %.2f s" % (takeoff, expected))
+
+            self.start_subtest("A show that never reaches the takeoff altitude is refused")
+            with open(slot, "wb") as f:
+                f.write(self.drone_show_gdmb_climb(0.9, 3))
+            self.context_push()
+            self.context_collect("STATUSTEXT")
+            self.run_cmd(mavutil.mavlink.MAV_CMD_USER_1, p1=0, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+            self.wait_statustext("Show rejected: takeoff or landing time invalid", check_context=True, timeout=5)
+            self.context_pop()
         finally:
             os.remove(slot)
             self.context_pop()

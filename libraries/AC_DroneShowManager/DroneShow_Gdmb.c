@@ -1822,8 +1822,8 @@ gdmb_error_t gdmb_show_climb_time(const gdmb_show_t* show, gdmb_real_t height_m,
         return GDMB_E_INVALID;
     }
 
-    /* One grid step of slack: a show may level off exactly at height_m */
-    target = (gdmb_real_t)(show->start[2] - 1) / POS_SCALE + height_m;
+    /* A show may level off at height_m, give or take the rounding of its points */
+    target = (gdmb_real_t)show->start[2] / POS_SCALE + height_m - GDMB_R(1, 1000);
 
     lo = 0;
     hi = -1;
