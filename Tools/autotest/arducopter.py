@@ -14297,6 +14297,45 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.context_pop()
             self.reboot_sitl()
 
+    def TransmitterLossKeepsHolding(self):
+        '''FS_THR_ENABLE 3 with FS_OPTIONS 20: a drone holding in GUIDED or in SHOW's loiter stage keeps its place without a transmitter'''
+        self.context_push()
+        self.set_parameters({
+            "FS_THR_ENABLE": 3,
+            "FS_OPTIONS": 20,
+        })
+        self.fly_on_external_position_only(baro=False)
+        try:
+            for mode in 'GUIDED', self.DRONE_SHOW_MODE:
+                self.start_subtest("Transmitter lost in %s" % str(mode))
+                self.change_mode(mode)
+                self.delay_sim_time(5)
+                custom_mode = self.assert_receive_message('HEARTBEAT').custom_mode
+                place = self.sim_location()
+                height = self.assert_receive_message('LOCAL_POSITION_NED').z
+                self.context_push()
+                self.context_collect('STATUSTEXT')
+                self.set_parameter("SIM_RC_FAIL", 1)
+                self.wait_statustext("Radio Failsafe", check_context=True, timeout=10)
+                self.context_pop()
+                self.delay_sim_time(10)
+                self.set_parameter("SIM_RC_FAIL", 0)
+                self.delay_sim_time(5)
+                if self.assert_receive_message('HEARTBEAT').custom_mode != custom_mode:
+                    raise NotAchievedException("Left %s when the transmitter was lost" % str(mode))
+                moved = self.get_distance_accurate(place, self.sim_location())
+                sunk = self.assert_receive_message('LOCAL_POSITION_NED').z - height
+                self.progress("SHOW hover: transmitter lost in %s: moved %.2f m, sank %.2f m" % (str(mode), moved, sunk))
+                if moved > 0.15 or abs(sunk) > 0.15:
+                    raise NotAchievedException("Moved %.2f m, sank %.2f m" % (moved, sunk))
+            self.change_mode('LAND')
+            self.wait_disarmed(timeout=60)
+        finally:
+            self.set_parameter("SIM_RC_FAIL", 0)
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
     def BatteryCriticalLandsInShow(self):
         '''BATT_FS_CRT_ACT 1: a critical battery lands a drone in SHOW mode (loiter stage)'''
         self.context_push()
@@ -14801,6 +14840,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.PositionRejectedLandsWhileMoving,
              self.DroneShowLoiterStageIgnoresThrottle,
              self.DroneShowHoverHoldsPlace,
+             self.TransmitterLossKeepsHolding,
              self.BatteryCriticalLandsInShow,
         ])
         return ret
