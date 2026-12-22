@@ -1,0 +1,169 @@
+{
+  "accel": {
+    "PSC_D_ACC_P": 0.066,
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "accel_d": {
+    "PSC_D_ACC_D": 0.00025,
+    "PSC_D_VEL_P": 9,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "accel_filter": {
+    "PSC_D_ACC_FLTE": 20,
+    "PSC_D_VEL_P": 9,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "accel_high": {
+    "PSC_D_ACC_P": 0.066,
+    "PSC_D_VEL_P": 9,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "accel_i": {
+    "PSC_D_ACC_I": 0.132,
+    "PSC_D_VEL_P": 9,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "accel_low": {
+    "PSC_D_ACC_P": 0.044,
+    "PSC_D_VEL_P": 9,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "braking": {
+    "PSC_D_VEL_P": 9,
+    "PSC_NE_VEL_P": 4.9
+  },
+  "combined": {
+    "PSC_D_VEL_P": 9,
+    "PSC_NE_VEL_D": 0.3,
+    "PSC_NE_VEL_P": 4.2
+  },
+  "damping": {
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.35,
+    "PSC_NE_VEL_P": 4.2
+  },
+  "derivative": {
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.3,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "down_fast": {
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "down_position": {
+    "PSC_D_POS_P": 1.8,
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "down_velocity": {
+    "PSC_D_VEL_P": 9,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "edge": {
+    "ATC_RAT_PIT_D": 0.0012,
+    "ATC_RAT_PIT_D_FF": 0.0016,
+    "ATC_RAT_PIT_I": 0.24,
+    "ATC_RAT_PIT_P": 0.12,
+    "ATC_RAT_RLL_D": 0.0012,
+    "ATC_RAT_RLL_D_FF": 0.0016,
+    "ATC_RAT_RLL_I": 0.24,
+    "ATC_RAT_RLL_P": 0.12,
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "flown": {
+    "ATC_RAT_PIT_D": 0.0018,
+    "ATC_RAT_PIT_D_FF": 0,
+    "ATC_RAT_PIT_I": 0.08,
+    "ATC_RAT_PIT_P": 0.08,
+    "ATC_RAT_RLL_D": 0.0018,
+    "ATC_RAT_RLL_D_FF": 0,
+    "ATC_RAT_RLL_I": 0.088,
+    "ATC_RAT_RLL_P": 0.088,
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "gentle": {
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_POS_P": 0.85,
+    "PSC_NE_VEL_D": 0.3,
+    "PSC_NE_VEL_P": 4.2
+  },
+  "low_d": {
+    "ATC_RAT_PIT_D": 0.0012,
+    "ATC_RAT_PIT_D_FF": 0.0016,
+    "ATC_RAT_RLL_D": 0.0012,
+    "ATC_RAT_RLL_D_FF": 0.0012,
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "pid": {
+    "ATC_RAT_PIT_D": 0.0018,
+    "ATC_RAT_PIT_D_FF": 0,
+    "ATC_RAT_RLL_D": 0.0018,
+    "ATC_RAT_RLL_D_FF": 0,
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "position": {
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_POS_P": 1.2,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "previous": {
+    "ATC_RAT_PIT_D": 0.0018,
+    "ATC_RAT_PIT_D_FF": 0.0016,
+    "ATC_RAT_RLL_D": 0.0018,
+    "ATC_RAT_RLL_D_FF": 0.0012,
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "rates": {
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 3.5
+  },
+  "settling": {
+    "PSC_NE_VEL_P": 4.9
+  },
+  "strong": {
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.35,
+    "PSC_NE_VEL_P": 4.9
+  },
+  "strong_combined": {
+    "PSC_D_VEL_P": 9,
+    "PSC_NE_VEL_D": 0.35,
+    "PSC_NE_VEL_P": 4.9
+  },
+  "strong_fast": {
+    "PSC_NE_VEL_D": 0.35,
+    "PSC_NE_VEL_P": 4.9
+  },
+  "velocity": {
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.25,
+    "PSC_NE_VEL_P": 4.2
+  },
+  "velocity_pd": {
+    "PSC_D_VEL_P": 7.5,
+    "PSC_NE_VEL_D": 0.3,
+    "PSC_NE_VEL_P": 4.2
+  }
+}

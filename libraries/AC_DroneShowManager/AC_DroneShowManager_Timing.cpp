@@ -205,6 +205,10 @@ bool AC_DroneShowManager::_is_start_time_committed() const
     if (_start_time_on_show_clock_usec > 0 && !_start_time_on_show_clock_committed) {
         return false;
     }
+    if (!has_authorization() && get_time_until_start_usec() <= 0) {
+        // Aborted by revoking the authorization: nothing runs on the ground
+        return false;
+    }
 
     // A lights-only show runs on the ground in a stage that allows changes, so
     // the start stays committed until the end of the show
