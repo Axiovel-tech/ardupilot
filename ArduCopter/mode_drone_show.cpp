@@ -1180,30 +1180,23 @@ bool ModeDroneShow::rtl_completed() const
 // starts the phase where we are holding our position indefinitely; this happens
 // when we exited show mode and then entered it again while in the air
 //
-// The hold is BRAKE's controller, not LOITER's: LOITER takes its climb rate
-// from the throttle stick, which rests at the bottom during shows, so the
-// drone would descend at the pilot's full descent rate. BRAKE reads no stick
-// and holds position and altitude until another mode is selected.
+// The hold is GUIDED with no target: it stops the drone and keeps the place and
+// height where it stopped, and reads no stick. The other two candidates do not
+// hold: LOITER takes its climb rate from the throttle stick, which rests at the
+// bottom during shows, and BRAKE limits its position correction to the speed the
+// drone had when it began, so a drone that was already still drifts away.
 void ModeDroneShow::loiter_start()
 {
     _set_stage(DroneShow_Loiter);
 
-#if MODE_BRAKE_ENABLED
-    copter.mode_brake.init(true);
-#else
-    copter.mode_loiter.init(true);
-#endif
+    copter.mode_guided.init(true);
 }
 
 // performs the phase where we are holding our position indefinitely; this happens
 // when we exited show mode and then entered it again while in the air
 void ModeDroneShow::loiter_run()
 {
-#if MODE_BRAKE_ENABLED
-    copter.mode_brake.run();
-#else
-    copter.mode_loiter.run();
-#endif
+    copter.mode_guided.run();
 }
 
 // starts the phase where we have landed after a show and we do nothing any more

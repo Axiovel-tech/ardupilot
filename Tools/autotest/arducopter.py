@@ -14020,12 +14020,12 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         return report
 
     def PositionLossLands(self):
-        '''SHOW_POSLOSS_MS: a drone holding in BRAKE lands at once when the external position stops'''
+        '''SHOW_POSLOSS_MS: a drone holding in GUIDED lands at once when the external position stops'''
         self.context_push()
         self.set_parameter("SHOW_POSLOSS_MS", 1000)
         self.fly_on_external_position_only(baro=False)
         try:
-            self.change_mode('BRAKE')
+            self.change_mode('GUIDED')
             self.set_rc(3, 990)  # the stick rests at the bottom during shows
             self.delay_sim_time(3)
             self.set_parameter("SIM_VICON_FAIL", 1)
@@ -14049,7 +14049,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter("SHOW_POSLOSS_MS", 0)
         self.fly_on_external_position_only(baro=False)
         try:
-            self.change_mode('BRAKE')
+            self.change_mode('GUIDED')
             self.set_rc(3, 990)
             self.delay_sim_time(3)
             self.set_parameter("SIM_VICON_FAIL", 1)
@@ -14068,7 +14068,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameter("SHOW_POSLOSS_MS", 1000)
         self.fly_on_external_position_only(baro=False)
         try:
-            self.change_mode('BRAKE')
+            self.change_mode('GUIDED')
             self.set_rc(3, 990)
             self.delay_sim_time(3)
             self.set_parameter("SIM_VICON_GLIT_X", 5)  # fixes keep arriving, 5 m off
@@ -14127,6 +14127,68 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 raise NotAchievedException("height changed by %.2f m in the SHOW loiter stage" % (h1 - h0))
             self.change_mode('LAND')
             self.wait_disarmed(timeout=60)
+        finally:
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def DroneShowHoverHoldsPlace(self):
+        '''SHOW's loiter stage, entered from a standstill, keeps its place in a steady wind and returns after a shove'''
+        self.context_push()
+        self.fly_on_external_position_only(baro=False)
+        try:
+            self.set_parameters({
+                "SIM_WIND_DIR": 0,
+                "SIM_SHOVE_X": 0,
+                "SIM_SHOVE_Y": 8,
+                "SIM_SHOVE_Z": 0,
+            })
+            self.delay_sim_time(10)
+            self.change_mode(self.DRONE_SHOW_MODE)
+            self.set_rc(3, 990)
+            self.delay_sim_time(3)
+            t_wind = self.get_sim_time()
+            self.set_parameter("SIM_WIND_SPD", 5)
+            self.delay_sim_time(30)
+            t_calm = self.get_sim_time()
+            self.set_parameter("SIM_WIND_SPD", 0)
+            self.delay_sim_time(10)
+            t_shove = self.get_sim_time()
+            try:
+                self.set_parameter("SIM_SHOVE_TIME", 400)
+            except ValueError:
+                # the shove resets this to zero
+                pass
+            self.delay_sim_time(15)
+            t_end = self.get_sim_time()
+            self.change_mode('LAND')
+            self.wait_disarmed(timeout=60)
+
+            # simulator truth, from the onboard log
+            dfreader = self.dfreader_for_current_onboard_log()
+            track = []
+            while True:
+                m = dfreader.recv_match(type='SIM2')
+                if m is None:
+                    break
+                track.append((m.TimeUS * 1e-6, m.PN, m.PE))
+            place = min(track, key=lambda r: abs(r[0] - t_wind))
+
+            def away(t0, t1):
+                '''distances from the place of the hold between two times'''
+                return [math.hypot(r[1] - place[1], r[2] - place[2]) for r in track if t0 <= r[0] <= t1]
+
+            wind = max(away(t_calm - 5, t_calm))
+            shoved = max(away(t_shove, t_end))
+            back = max(away(t_end - 2, t_end))
+            self.progress("SHOW hover: %.2f m off at the end of 30 s of wind; shoved %.2f m, %.2f m off afterwards" %
+                          (wind, shoved, back))
+            if shoved < 0.5:
+                raise NotAchievedException("the shove moved the drone only %.2f m" % shoved)
+            if wind > 0.15:
+                raise NotAchievedException("the SHOW hover drifted %.2f m in the wind" % wind)
+            if back > 0.15:
+                raise NotAchievedException("the SHOW hover stayed %.2f m off after a shove" % back)
         finally:
             self.disarm_vehicle(force=True)
             self.context_pop()
@@ -14634,6 +14696,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.PositionRejectedLands,
              self.PositionRejectedLandsWhileMoving,
              self.DroneShowLoiterStageIgnoresThrottle,
+             self.DroneShowHoverHoldsPlace,
              self.BatteryCriticalLandsInShow,
         ])
         return ret
