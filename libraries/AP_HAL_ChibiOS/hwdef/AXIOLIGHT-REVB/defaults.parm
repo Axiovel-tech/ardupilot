@@ -234,13 +234,14 @@ BATT_VOLT_MULT,11
 BATT_CURR_PIN,-1
 BATT_CAPACITY,3300
 BATT_ARM_VOLT,7.3
-BATT_LOW_VOLT,7.2
+BATT_LOW_VOLT,7.1
 BATT_CRT_VOLT,7.0
 BATT_LOW_TIMER,10
 BATT_FS_LOW_ACT,0
 BATT_FS_CRT_ACT,0
 
-# RC controller mapping, modes, and auxiliary switches
+# RC controller mapping, modes, and auxiliary switches: flight mode on channel
+# 7, arm on 8 (154), show start on 9 (248)
 RC_OPTIONS,32
 RC_PROTOCOLS,1
 RCMAP_ROLL,1
@@ -267,7 +268,7 @@ RC4_TRIM,1500
 RC5_MIN,999
 RC5_MAX,2000
 RC5_TRIM,1499
-RC5_OPTION,154
+RC5_OPTION,0
 RC6_MIN,999
 RC6_MAX,2000
 RC6_TRIM,1499
@@ -277,21 +278,22 @@ RC7_TRIM,1499
 RC8_MIN,999
 RC8_MAX,2000
 RC8_TRIM,1499
-RC8_OPTION,248
+RC8_OPTION,154
 RC9_MIN,1000
 RC9_MAX,2000
 RC9_TRIM,1500
+RC9_OPTION,248
 RC10_MIN,999
 RC10_MAX,2000
 RC10_TRIM,1499
-RC11_OPTION,16
+RC11_OPTION,0
 FLTMODE1,0
 FLTMODE2,0
 FLTMODE3,0
 FLTMODE4,5
 FLTMODE5,0
 FLTMODE6,127
-FLTMODE_CH,6
+FLTMODE_CH,7
 FS_THR_ENABLE,1
 FS_THR_VALUE,975
 THR_DZ,100
@@ -331,6 +333,13 @@ MAV3_OPTIONS,2
 SHOW_SYNC_MODE,2
 SHOW_TAKEOFF_ALT,1
 SHOW_CTRL_RATE,50
+
+# Follow the show trajectory from the pad: the drone leaves the ground at the
+# pace of the show, and the 1 m takeoff above is not used
+SHOW_FOLLOW_ALT,0.2
+
+# Log the show reference and the estimated position (SHRF)
+SHOW_OPTIONS,8
 
 # A drone standing more than 0.25 m from its pad does not take off. With pads
 # 0.8 m apart, two neighbours at this limit still clear each other, and two
