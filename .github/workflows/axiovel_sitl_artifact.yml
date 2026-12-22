@@ -112,6 +112,12 @@ jobs:
           out="artifacts/sitl-copter"
           mkdir -p "${out}"
           cp build/sitl/bin/arducopter "${out}/arducopter"
+          # The defaults the simulator loads next to the binary, so a
+          # consumer needs no source tree either.
+          mkdir -p "${out}/defaults"
+          cp Tools/autotest/default_params/copter.parm "${out}/defaults/copter.parm"
+          cp libraries/AP_HAL_ChibiOS/hwdef/AXIOLIGHT-REVB/defaults.parm \
+            "${out}/defaults/AXIOLIGHT-REVB.parm"
           cat > "${out}/manifest.json" <<EOF
           {
             "vehicle": "copter",
@@ -140,6 +146,68 @@ jobs:
           name: fail-sitl-copter-build
           path: /tmp/buildlogs
           retention-days: 14
+
+  # Installs the build in the workstation's simulator store, where every
+  # local agent and launcher takes its SITL (AxioStack
+  # contracts/sim-store.md). Runs on the host, not in the build container,
+  # and only reads the artifact. A runner without the store skips it.
+  install-sitl:
+    name: Install Copter SITL in the simulator store
+    needs: sitl-copter
+    runs-on: [self-hosted, Linux, X64, axio-sitl]
+    timeout-minutes: 10
+    env:
+      STORE: /srv/axio-sim/ardupilot
+      # The branch whose newest build `current` names.
+      CURRENT_BRANCH: AVCopter-4.7
+
+    steps:
+      - name: Check the store
+        id: store
+        shell: bash
+        run: |
+          if [[ -d "$STORE" && -w "$STORE" ]]; then
+            echo "present=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::$STORE is missing or not writable on this runner; nothing installed"
+          fi
+
+      - uses: actions/download-artifact@v4
+        if: steps.store.outputs.present == 'true'
+        with:
+          name: sitl-copter
+          path: ${{ runner.temp }}/sitl-copter
+
+      - name: Install the build and move current
+        if: steps.store.outputs.present == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/sitl-copter"
+          entry="$STORE/$GITHUB_SHA"
+          if [[ -e "$entry" ]]; then
+            echo "$entry is already installed"
+          else
+            # Staged under a hidden name and renamed into place, so a
+            # reader never sees half an entry.
+            tmp="$(mktemp -d "$STORE/.$GITHUB_SHA.XXXXXX")"
+            trap 'rm -rf "$tmp"' EXIT
+            install -D -m 755 "$src/arducopter" "$tmp/build/sitl/bin/arducopter"
+            install -D -m 644 "$src/defaults/copter.parm" \
+              "$tmp/Tools/autotest/default_params/copter.parm"
+            install -D -m 644 "$src/defaults/AXIOLIGHT-REVB.parm" \
+              "$tmp/libraries/AP_HAL_ChibiOS/hwdef/AXIOLIGHT-REVB/defaults.parm"
+            install -m 644 "$src/manifest.json" "$tmp/manifest.json"
+            chmod 755 "$tmp"
+            mv -T "$tmp" "$entry"
+            trap - EXIT
+            echo "installed $entry"
+          fi
+          if [[ "$GITHUB_REF_NAME" == "$CURRENT_BRANCH" ]]; then
+            ln -sfn "$GITHUB_SHA" "$STORE/.current.$$"
+            mv -T "$STORE/.current.$$" "$STORE/current"
+            echo "current -> $GITHUB_SHA"
+          fi
 
   axiolight-revb-copter:
     name: Build and publish AXIOLIGHT-REVB Copter (with and without barometer)
