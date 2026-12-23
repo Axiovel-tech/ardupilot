@@ -432,6 +432,63 @@ std::vector<double> rest(double a, double b) { return { a, a, b, b, b }; }
 
 }  // namespace
 
+// The climb time is the first microsecond at the height, for a sweep of
+// takeoffs that includes climbs whose crossing a cubic root finder in binary32
+// misses, at the liftoff threshold and at takeoff altitude
+TEST(Gdmb, climb_time_is_the_first_crossing)
+{
+    const double start[3] = { 0, 0, 0.1 };
+
+    for (int top_dm = 11; top_dm <= 40; top_dm++) {
+        for (uint32_t climb_ms = 1500; climb_ms <= 5000; climb_ms += 250) {
+            const std::vector<uint8_t> b = make_flat_gdmb(start, {
+                { 1500000, {}, {}, {} },
+                { climb_ms * 1000, {}, {}, rest(0.1, 0.1 + top_dm * 0.1) },
+                { 8000000, {}, {}, {} },
+                { 6000000, {}, {}, rest(0.1 + top_dm * 0.1, 0.1) },
+            });
+
+            Show s;
+            ASSERT_EQ(GDMB_OK, gdmb_show_parse(&s.show, b.data(), b.size(), nullptr));
+
+            for (const double height : { 0.02, 1.0 }) {
+                uint32_t climb_us;
+                gdmb_state_t before, at;
+                ASSERT_EQ(GDMB_OK, gdmb_show_climb_time(&s.show, height, 10000, &climb_us));
+                // the climb is monotonic, so one crossing inside it is the first
+                EXPECT_GT(climb_us, 1500000u);
+                EXPECT_LT(climb_us, 1500000u + climb_ms * 1000);
+                ASSERT_EQ(GDMB_OK, gdmb_show_evaluate(&s.show, int64_t(climb_us) - 1, &before));
+                ASSERT_EQ(GDMB_OK, gdmb_show_evaluate(&s.show, climb_us, &at));
+                EXPECT_LT(before.p[2], 0.1 + height - 0.001 + 1e-9);
+                EXPECT_GE(at.p[2], 0.1 + height - 0.001 - 1e-9);
+            }
+        }
+    }
+}
+
+// A show may level off exactly at the takeoff altitude, and one that stays
+// below it has no climb time
+TEST(Gdmb, climb_time_at_and_below_the_ceiling)
+{
+    const double start[3] = { 0, 0, 0 };
+    const std::vector<uint8_t> b = make_flat_gdmb(start, {
+        { 3000000, {}, {}, rest(0, 1) },
+        { 9000000, {}, {}, {} },
+        { 3000000, {}, {}, rest(1, 0) },
+    });
+
+    Show s;
+    ASSERT_EQ(GDMB_OK, gdmb_show_parse(&s.show, b.data(), b.size(), nullptr));
+
+    uint32_t climb_us;
+    ASSERT_EQ(GDMB_OK, gdmb_show_climb_time(&s.show, 1.0, 10000, &climb_us));
+    EXPECT_GT(climb_us, 2700000u);
+    EXPECT_LE(climb_us, 3000000u);
+    EXPECT_EQ(GDMB_E_INVALID, gdmb_show_climb_time(&s.show, 1.01, 10000, &climb_us));
+    EXPECT_EQ(GDMB_E_INVALID, gdmb_show_climb_time(&s.show, 1.0, 0, &climb_us));
+}
+
 // A final descent that creeps sideways must not count as vertical: the
 // automatic landing starts within the 50 mm threshold of the end position,
 // not where the descent is still far off the pad (review of ardupilot#49:

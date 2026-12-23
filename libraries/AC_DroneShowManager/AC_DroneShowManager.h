@@ -505,9 +505,12 @@ public:
     // - has a takeoff time (i.e. a moment when the drone ascends above the takeoff altitude)
     // - has a landing time (i.e. a moment when the drone sinks below the takeoff altitude)
     // - landing time comes later than the takeoff time
+    // - has a liftoff time (i.e. a moment when the drone leaves the pad) if it is
+    //   followed from the pad
     bool is_trajectory_plausible() const {
         return (
-            _trajectory_stats.takeoff_time_sec >= 0 && 
+            (_liftoff_time_sec >= 0 || !follows_show_from_pad()) &&
+            _trajectory_stats.takeoff_time_sec >= 0 &&
             _trajectory_stats.landing_time_sec > _trajectory_stats.takeoff_time_sec
         );
     }
@@ -939,7 +942,7 @@ private:
     // Time on the show clock when the takeoff has to start if the show is
     // followed from the pad: the moment when the trajectory leaves the ground,
     // minus the time that the drone spends on the pad bringing its thrust up.
-    // Negative if the trajectory never leaves the ground.
+    // Negative if no such moment was found; such a show is not plausible.
     float _liftoff_time_sec;
 
     // Projected duration of the time interval from the start of the show to the
