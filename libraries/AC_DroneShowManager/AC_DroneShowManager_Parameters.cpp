@@ -249,7 +249,7 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
 
     // @Param: FOLLOW_ALT
     // @DisplayName: Height from which the show is followed horizontally
-    // @Description: Zero: the drone takes off to SHOW_TAKEOFF_ALT with its own climb profile and joins the show trajectory there. Above zero: the drone follows the height of the show trajectory from the pad, and holds the horizontal position where it stands until it is this high above the pad; from there it follows the show trajectory in full.
+    // @Description: Zero: the drone takes off to SHOW_TAKEOFF_ALT with its own climb profile and joins the show trajectory there. Above zero: the drone follows the height of the show trajectory from the pad, and holds the horizontal position where it stands until it is this high above the pad; from there it follows the show trajectory in full. A show with a common height reference (SHOW_ORIGIN_AMSL) whose pads are not at their planned heights needs a value above zero, because only the climb from the pad fades out the height difference.
     // @Range: 0 1
     // @Increment: 0.05
     // @Units: m
@@ -420,7 +420,7 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
 const AP_Param::GroupInfo AC_DroneShowManager::var_info2[] = {
     // @Param: PAD_OFS_Z
     // @DisplayName: Common height offset of the pads
-    // @Description: Height by which all the takeoff pads are known to be higher (positive) or lower (negative) than the show file and SHOW_ORIGIN_AMSL say, as measured on the ground. The pad height check of SHOW_TKOFF_ERR_Z allows for it; the show is still flown at its planned height above SHOW_ORIGIN_AMSL. Set together with SHOW_ORIGIN_AMSL when the show is configured.
+    // @Description: Height by which all the takeoff pads are known to be higher (positive) or lower (negative) than the show file and SHOW_ORIGIN_AMSL say, as measured on the ground. The pad height check of SHOW_TKOFF_ERR_Z allows for it; the show is still flown at its planned height above SHOW_ORIGIN_AMSL. This needs SHOW_FOLLOW_ALT above 0: the climb to the takeoff altitude does not fade out the height difference. Set together with SHOW_ORIGIN_AMSL when the show is configured.
     // @Range: -0.5 0.5
     // @Units: m
     // @User: Standard
