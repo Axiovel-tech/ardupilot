@@ -37,6 +37,12 @@ TEST(DroneShowPadHeight, NanFails)
 {
     EXPECT_EQ(check_drone_show_pad_height(NAN, 0, 0, 0.15f), Result::OverLimit);
     EXPECT_EQ(check_drone_show_pad_height(0, 0, NAN, 0.15f), Result::OffPad);
+    EXPECT_EQ(check_drone_show_pad_height(0, 0, 0, NAN), Result::OffPad);
+}
+
+TEST(DroneShowPadHeight, NegativeMarginFails)
+{
+    EXPECT_EQ(check_drone_show_pad_height(0, 0, 0, -0.15f), Result::OffPad);
 }
 
 TEST(DroneShowRestHeight, AveragesThreeSeconds)

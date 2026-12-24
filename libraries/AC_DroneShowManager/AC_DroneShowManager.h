@@ -784,8 +784,8 @@ private:
         AP_Float max_xy_placement_error_m;
 
         // Maximum allowed difference between the height of the drone at rest
-        // and the expected height of its pad before takeoff, in meters. Zero
-        // turns the check off.
+        // and the expected height of its pad before takeoff, in meters. Exactly
+        // zero turns the check off; a negative value or NaN fails it.
         AP_Float max_z_placement_error_m;
 
         // Height by which all the pads are known to differ from the plan, in meters

@@ -217,7 +217,7 @@ void AC_DroneShowManager::_update_pad_height_check()
     // the parameters with a delay
     if (
         !has_explicit_show_altitude_set_by_user() ||
-        !is_positive(_params.max_z_placement_error_m) ||
+        is_zero(_params.max_z_placement_error_m) ||
         !loaded_show_data_successfully()
     ) {
         _pad_height_result = DroneShowPadHeightResult::NotChecked;
@@ -263,6 +263,11 @@ void AC_DroneShowManager::_report_wrong_pad_height()
         !_get_height_above_ekf_origin_m(_params.origin_amsl_mm, reference_m)
     ) {
         gcs().send_text(MAV_SEVERITY_WARNING, "Pad height not measured yet, takeoff refused");
+        return;
+    }
+
+    if (!is_positive(_params.max_z_placement_error_m)) {
+        gcs().send_text(MAV_SEVERITY_WARNING, "SHOW_TKOFF_ERR_Z is invalid, takeoff refused");
         return;
     }
 

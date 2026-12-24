@@ -418,7 +418,7 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
 
     // @Param: TKOFF_ERR_Z
     // @DisplayName: Maximum placement error in height
-    // @Description: Maximum difference, up or down, between the height of the drone at rest and the planned height of its pad (corrected by SHOW_PAD_OFS_Z) that we tolerate before takeoff. Used only if SHOW_ORIGIN_AMSL is set. A drone more than 0.5 m away from the planned height of its pad is refused whatever this value and SHOW_PAD_OFS_Z are. Zero to turn off the height check.
+    // @Description: Maximum difference, up or down, between the height of the drone at rest and the planned height of its pad (corrected by SHOW_PAD_OFS_Z) that we tolerate before takeoff. Used only if SHOW_ORIGIN_AMSL is set. A drone more than 0.5 m away from the planned height of its pad is refused whatever this value and SHOW_PAD_OFS_Z are. Exactly zero turns off the height check; a negative value refuses every takeoff.
     // @Range: 0 0.5
     // @Increment: 0.01
     // @Units: m
