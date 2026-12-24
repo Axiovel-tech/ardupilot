@@ -279,8 +279,9 @@ void AC_DroneShowManager::_report_wrong_pad_height()
         // Nothing is measured while the motors run
         const bool armed = AP::motors() && AP::motors()->armed();
         gcs().send_text(
-            MAV_SEVERITY_WARNING, "Pad height not measured%s, takeoff refused",
-            armed ? ": disarm to measure" : " yet"
+            MAV_SEVERITY_WARNING, "%s", armed ?
+            "Pad height unknown: disarm to measure it" :
+            "Pad height not measured yet, takeoff refused"
         );
         return;
     }
