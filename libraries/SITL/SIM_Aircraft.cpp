@@ -768,8 +768,13 @@ void Aircraft::update_dynamics(const Vector3f &rot_accel)
     // airspeed
     update_eas_airspeed();
 
+    // on_ground() holds an aircraft until it climbs 1 mm in a single step, at
+    // over 1 m/s with the default step. A soft liftoff starts at any climb rate.
+    const bool soft_liftoff =
+        ground_behavior == GROUND_BEHAVIOR_NO_MOVEMENT_SOFT_LIFTOFF && is_negative(velocity_ef.z);
+
     // constrain height to the ground
-    if (on_ground()) {
+    if (on_ground() && !soft_liftoff) {
         if (!was_on_ground && AP_HAL::millis() - last_ground_contact_ms > 1000) {
             GCS_SEND_TEXT(MAV_SEVERITY_INFO, "SIM Hit ground at %f m/s", velocity_ef.z);
             last_ground_contact_ms = AP_HAL::millis();
@@ -787,7 +792,8 @@ void Aircraft::update_dynamics(const Vector3f &rot_accel)
         switch (ground_behavior) {
         case GROUND_BEHAVIOR_NONE:
             break;
-        case GROUND_BEHAVIOR_NO_MOVEMENT: {
+        case GROUND_BEHAVIOR_NO_MOVEMENT:
+        case GROUND_BEHAVIOR_NO_MOVEMENT_SOFT_LIFTOFF: {
             // zero roll/pitch, but keep yaw
             float r, p, y;
             dcm.to_euler(&r, &p, &y);
