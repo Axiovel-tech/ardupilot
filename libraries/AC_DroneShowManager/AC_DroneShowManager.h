@@ -706,6 +706,7 @@ public:
     void write_show_identity_log_message() const;
 
     static const struct AP_Param::GroupInfo var_info[];
+    static const struct AP_Param::GroupInfo var_info2[];
 
     // Number of physical RGB LED outputs driven from the logical show light.
     static constexpr uint8_t RGB_LED_OUTPUT_COUNT = 2;

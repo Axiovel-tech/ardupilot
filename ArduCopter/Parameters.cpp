@@ -1184,6 +1184,13 @@ const AP_Param::GroupInfo ParametersG2::var_info2[] = {
     // @Increment: 0.1
     AP_GROUPINFO("PILOT_TKO_ALT_M", 20, ParametersG2, pilot_takeoff_alt_m, PILOT_TKO_ALT_M_DEFAULT),
 
+#if MODE_DRONE_SHOW_ENABLED
+    // Second table of the SHOW_ group of var_info. ID 61 is far from the IDs
+    // that upstream assigns next.
+    { "SHOW_", AP_VAROFFSET(ParametersG2, drone_show_manager), { group_info : AC_DroneShowManager::var_info2 },
+      AP_PARAM_FLAG_NESTED_OFFSET, 61, AP_PARAM_GROUP },
+#endif
+
     // ID 62 is reserved for the AP_SUBGROUPEXTENSION
 
     AP_GROUPEND

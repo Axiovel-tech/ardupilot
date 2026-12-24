@@ -408,13 +408,23 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @User: Advanced
     AP_GROUPINFO("MAX_ESC_ERR", 39, AC_DroneShowManager, _params.max_esc_error_rate_pcnt, DEFAULT_MAX_ESC_ERROR_RATE_PCNT),
 
+    // Currently used max parameter ID: 61. The other branches of this fork use
+    // 50 to 59, 62 and 63 as well, so new parameters go to var_info2.
+    // Note that the max parameter ID may appear in the middle of the above list.
+
+    AP_GROUPEND
+};
+
+// Second table of SHOW_ parameters, because the indexes 1 to 63 of the first
+// one are taken. It is registered next to the first one in ArduCopter/Parameters.cpp.
+const AP_Param::GroupInfo AC_DroneShowManager::var_info2[] = {
     // @Param: PAD_OFS_Z
     // @DisplayName: Common height offset of the pads
     // @Description: Height by which all the takeoff pads are known to be higher (positive) or lower (negative) than the show file and SHOW_ORIGIN_AMSL say, as measured on the ground. The pad height check of SHOW_TKOFF_ERR_Z allows for it; the show is still flown at its planned height above SHOW_ORIGIN_AMSL. Set together with SHOW_ORIGIN_AMSL when the show is configured.
     // @Range: -0.5 0.5
     // @Units: m
     // @User: Standard
-    AP_GROUPINFO("PAD_OFS_Z", 62, AC_DroneShowManager, _params.pad_height_offset_m, 0.0f),
+    AP_GROUPINFO("PAD_OFS_Z", 1, AC_DroneShowManager, _params.pad_height_offset_m, 0.0f),
 
     // @Param: TKOFF_ERR_Z
     // @DisplayName: Maximum placement error in height
@@ -423,10 +433,7 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @Increment: 0.01
     // @Units: m
     // @User: Standard
-    AP_GROUPINFO("TKOFF_ERR_Z", 63, AC_DroneShowManager, _params.max_z_placement_error_m, 0.0f),
-
-    // Currently used max parameter ID: 63, which is also the largest possible one.
-    // Note that the max parameter ID may appear in the middle of the above list.
+    AP_GROUPINFO("TKOFF_ERR_Z", 2, AC_DroneShowManager, _params.max_z_placement_error_m, 0.0f),
 
     AP_GROUPEND
 };

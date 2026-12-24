@@ -72,6 +72,7 @@ AC_DroneShowManager::AC_DroneShowManager() :
     bool ok = true;
 
     AP_Param::setup_object_defaults(this, var_info);
+    AP_Param::setup_object_defaults(this, var_info2);
 
     gdmb_show_init(&_gdmb_show);
     
