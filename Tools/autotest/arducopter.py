@@ -13707,11 +13707,13 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
     DRONE_SHOW_STAGE_TAKEOFF = 3
     DRONE_SHOW_STAGE_PERFORMING = 4
 
-    def write_drone_show_file(self, segments):
+    def write_drone_show_file(self, segments, pad_m=0, rth=False):
         '''write a .skyb version 2 show with a trajectory of linear segments
-        of (duration_s, x_m, y_m, z_m), checksummed with AP's CRC32'''
-        body = bytearray(struct.pack("<Bhhhh", 1, 0, 0, 0, 0))
-        last = (0, 0, 0)
+        of (duration_s, x_m, y_m, z_m) from a pad at pad_m, checksummed with AP's CRC32.
+        rth: with a return-to-home plan that lands in place on the pad at 0.5 m/s'''
+        pad_mm = int(round(pad_m * 1000))
+        body = bytearray(struct.pack("<Bhhhh", 1, 0, 0, pad_mm, 0))
+        last = (0, 0, pad_mm)
         for duration, *xyz in segments:
             end = tuple(int(round(v * 1000)) for v in xyz)
             header = 0
@@ -13723,6 +13725,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             body += struct.pack("<BH", header, int(duration * 1000)) + coords
             last = end
         data = bytearray(b"skyb\x02\x01\x00\x00\x00\x00" + struct.pack("<BH", 1, len(body)) + body)
+        if rth:
+            # flags, scale, acceleration limit, landing velocity and height, no points, no entries
+            plan = struct.pack("<BBHHhHH", 0, 1, 0, 500, pad_mm, 0, 0)
+            data += struct.pack("<BH", 4, len(plan)) + plan
         crc = 0
         for b in data:
             crc ^= b
@@ -14289,6 +14295,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "WP_SPD_DN": 4,
             "PSC_D_POS_P": 1.7,
             "PSC_JERK_D": 20,
+            # the default ground model holds the vehicle until it climbs at over 1 m/s, which
+            # makes every takeoff late and then too fast
+            "SIM_GND_BEHAV": 4,
         })
         self.reboot_sitl()
         self.wait_ready_to_arm()
@@ -14356,7 +14365,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             f.write("time_s,planned_m,target_m,true_m\n")
             f.writelines("%.3f,%.4f,%.4f,%.4f\n" % row for row in rows)
 
-        def drop(column):
+        def drop(column, rows=rows):
             highest, largest = -math.inf, 0
             for row in rows:
                 highest = max(highest, row[column])
@@ -14385,6 +14394,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "lowest_true_rate": lowest_rate(3),
             "target_drop": drop(2),
             "true_drop": drop(3),
+            # until the target reaches the top of the climb, so without the overshoot there
+            "true_drop_in_climb": drop(3, list(itertools.takewhile(lambda row: row[2] < top - zero_u - 0.01, rows))),
             "lowest_above_pad": min(row[3] for row in rows[clear:]) - rows[0][3],
             "offset_gone": offsets[-1] if offsets else 0,
             "top": rows[-1][3],
@@ -14488,7 +14499,70 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 if self.drone_show_not_at_takeoff_position() != (margin > 0):
                     raise NotAchievedException("Wrong preflight flag with a margin of %.2f m" % margin)
                 self.change_mode('STABILIZE')
+
+            self.start_subtest("A negative SHOW_TKOFF_ERR_Z refuses every takeoff")
+            self.set_parameter("SHOW_TKOFF_ERR_Z", -0.15)
+            self.prepare_drone_show_on_pad(0.5, 0)
+            self.assert_drone_show_refuses_takeoff("SHOW_TKOFF_ERR_Z is invalid, takeoff refused")
             self.set_parameter("SHOW_TKOFF_ERR_Z", 0.15)
+
+            self.start_subtest("A wrong pad height shows before the show is authorized, if a start is scheduled")
+            self.set_parameter("SHOW_MODE_BOOT", 2)
+
+            def expect_flag(expected, what):
+                self.delay_sim_time(3)
+                self.drain_mav()
+                if self.drone_show_not_at_takeoff_position() != expected:
+                    raise NotAchievedException("Wrong preflight flag: " + what)
+
+            def count_texts():
+                return len([m for m in self.context_collection('STATUSTEXT') if m.text.startswith("Pad at")])
+
+            self.set_parameters({"SHOW_START_TIME": -1, "SHOW_START_AUTH": 0})
+            self.delay_sim_time(12)  # past the last report of the subtests before
+            self.context_push()
+            self.context_collect('STATUSTEXT')
+            self.prepare_drone_show_on_pad(0.5, 0.2)
+            expect_flag(False, "no start time")
+            if count_texts():
+                raise NotAchievedException("Pad height reported without a start time")
+            unix = self.assert_receive_message('SYSTEM_TIME', timeout=5).time_unix_usec * 1e-6
+            self.set_parameter("SHOW_START_TIME", int(unix - 315964800 + 18 + 120) % 604800)
+            expect_flag(True, "start time set, pad 0.20 m too high")
+            self.delay_sim_time(15)
+            if count_texts() != 1:
+                raise NotAchievedException("Pad height reported %u times" % count_texts())
+            if not self.mode_is('STABILIZE'):
+                raise NotAchievedException("Not in the mode to test in")
+            self.prepare_drone_show_on_pad(0.5, 0)
+            expect_flag(False, "right pad height")
+            self.prepare_drone_show_on_pad(0.5, -0.2)
+            expect_flag(True, "pad 0.20 m too low")
+            if count_texts() != 2:
+                raise NotAchievedException("Pad height reported %u times" % count_texts())
+            self.set_parameter("SHOW_START_TIME", -1)
+            expect_flag(False, "start time removed")
+            self.context_pop()
+
+            self.start_subtest("Motors started again within 3 s: no height at rest, no takeoff")
+            self.prepare_drone_show_on_pad(0.5, 0)
+            self.context_push()
+            self.context_collect('STATUSTEXT')
+            self.schedule_drone_show(50)
+            self.arm_vehicle()
+            self.delay_sim_time(2)
+            self.disarm_vehicle()
+            self.delay_sim_time(1)
+            self.arm_vehicle()
+            self.wait_statustext("Pad height unknown: disarm to measure it",
+                                 check_context=True, timeout=15)
+            self.run_cmd(mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, p7=1, want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+            self.disarm_vehicle()
+            expect_flag(False, "at rest again")
+            self.wait_armed(timeout=60)  # the drone starts by itself
+            self.wait_altitude(1, 3, relative=True, timeout=30)
+            self.wait_disarmed(timeout=60)
+            self.context_pop()
 
             self.start_subtest("Reference changed after the motors started")
             self.prepare_drone_show_on_pad(0.5, 0)
@@ -14521,7 +14595,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             if not condition:
                 failures.append(what)
 
-        def fly(name, above_plan=0, offset=0, show={}, late=None, sink=0, max_target_drop=0.01, reference=True):
+        def fly(name, above_plan=0, offset=0, show={}, late=None, sink=0, reference=True,
+                max_target_drop=0.01, max_drop_in_climb=0.03, max_drop=0.2):
             '''flies one show from a pad above_plan higher than planned and checks its climb'''
             self.start_subtest(name)
             if reference:
@@ -14536,6 +14611,9 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                    "%s: %.3f m from the plan after 8 s" % (name, m["error_after_8s"]))
             expect(m["offset_gone"] < 8, "%s: offset gone after %.1f s" % (name, m["offset_gone"]))
             expect(m["target_drop"] < max_target_drop, "%s: the target sinks by %.3f m" % (name, m["target_drop"]))
+            expect(m["true_drop_in_climb"] < max_drop_in_climb,
+                   "%s: the drone sinks by %.3f m during the climb" % (name, m["true_drop_in_climb"]))
+            expect(m["true_drop"] < max_drop, "%s: the drone sinks by %.3f m" % (name, m["true_drop"]))
             expect(m["lowest_above_pad"] > 0.05, "%s: back to %.3f m above the pad" % (name, m["lowest_above_pad"]))
             return m
 
@@ -14550,25 +14628,33 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             # 1 to 2 cm inside the limit of 0.5 m
             fly("delta-plus-0.48", 0.48, 0.48)
             fly("delta-minus-0.48", -0.48, -0.48)
+            fly("delta-plus-0.30", 0.3, 0.3)
+            fly("delta-plus-0.15", 0.15, 0.15)
+            # climbs at up to 1.5 m/s
+            for delta in 0.48, 0.3, 0.15, 0:
+                fly("fast-climb-plus-%.2f" % delta, delta, delta, show={"height_m": 3, "climb_s": 3.75})
             fly("estimate-sinks-0.30", sink=0.3)
 
             # climbs at up to 0.23 m/s
             fly("slow-climb-plus-0.48", 0.48, 0.48, show={"height_m": 1.2, "climb_s": 10}, max_target_drop=0.05)
             # A show that levels off below about 1 m sinks to its plan; it ends 0.12 m above the pad here
             self.set_parameter("SHOW_TAKEOFF_ALT", 0.5)
-            fly("low-show-plus-0.48", 0.48, 0.48, show={"height_m": 0.6, "climb_s": 2}, max_target_drop=0.5)
+            fly("low-show-plus-0.48", 0.48, 0.48, show={"height_m": 0.6, "climb_s": 2},
+                max_target_drop=0.5, max_drop_in_climb=0.6, max_drop=0.6)
             self.set_parameter("SHOW_TAKEOFF_ALT", 1)
 
             # Motors that start at the takeoff time lose 2 s to the arming delay. The latest start
             # that the show mode allows is another 2 s later; the plan is level by then.
             takeoff_clock = tracking_clock - 2 * self.get_parameter("MOT_SPOOL_TIME")
+            # The drone makes up for 2 s in 2 s, and then overshoots the slower climb of a low pad's
+            # offset by 0.1 to 0.15 m.
             for name, above_plan, late, expected_late in [
                 ("late-2s-plus-0.48", 0.48, -0.1, 2),
                 ("late-2s-minus-0.48", -0.48, -0.1, 2),
                 ("latest-start-plus-0.48", 0.48, 1.4, 3.6),
                 ("latest-start-minus-0.48", -0.48, 1.4, 3.6),
             ]:
-                m = fly(name, above_plan, above_plan, late=takeoff_clock + late)
+                m = fly(name, above_plan, above_plan, late=takeoff_clock + late, max_drop_in_climb=0.2)
                 measured_late = m["tracking_clock"] - tracking_clock
                 self.progress("Started to track the show %.2f s late" % measured_late)
                 expect(abs(measured_late - expected_late) < 0.4, "%s: %.2f s late" % (name, measured_late))
@@ -14583,6 +14669,119 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.disarm_vehicle(force=True)
             os.remove(os.path.join("axio", "show.bin"))
             self.reboot_sitl()
+
+    def trigger_drone_show_rth(self, start, clock_s):
+        '''tells the show that started at the Unix time start to return to home at clock_s on its clock'''
+        packet = struct.pack("<BBHQ", 1, 2, 0, start * 1000)
+        packet += struct.pack("<BIHHHI", 1, 0, 0, 65535, 65535, clock_s * 1000)
+        packet += struct.pack("<BIHHHI", 1, clock_s * 1000, 0xC000 | clock_s, 65535, 65535, 0)
+        packet = b"\x05" + packet
+        self.mav.mav.data64_send(0x5C, len(packet), list(packet.ljust(64, b"\0")))
+
+    def DroneShowPadHeightAbort(self):
+        '''a climb from a pad at another height than planned is stopped while the offset is active'''
+        self.context_push()
+        try:
+            self.drone_show_pad_height_setup()
+            self.set_parameters({
+                "SIM_SPEEDUP": 5,  # the abort has to come at the right moment
+                "SHOW_POST_ACTION": 1,
+            })
+            self.set_message_rate_hz('SIM_STATE', 50)
+
+            for how in "LAND", "LOITER", "RTH":
+                for delta in 0.48, -0.48:
+                    name = "%s%+.2f" % (how, delta)
+                    self.start_subtest(name)
+                    # a climb of 6 s: a high pad's offset is gone within 2 s in a faster one
+                    self.prepare_drone_show_on_pad(0.5, delta, delta, climb_s=6)
+                    if how == "RTH":  # not available for .gdmb shows
+                        self.write_drone_show_file([(5, 0, 0, 0.5), (4, 0, 0, 2.5), (10, 0, 0, 2.5), (4, 0, 0, 0.5)],
+                                                   pad_m=0.5, rth=True)
+                        self.run_cmd(mavutil.mavlink.MAV_CMD_USER_1, p1=0)
+                    pad = self.assert_receive_message('SIM_STATE').alt
+                    start = self.schedule_drone_show(20)
+                    self.wait_armed(timeout=30)
+                    self.set_rc(3, 1500)  # Loiter holds the height
+                    # earlier than SHOW_FOLLOW_ALT, a return to home just lands
+                    climb = 0.25 if how == "RTH" else 0.05
+                    tstart = self.get_sim_time()
+                    while self.assert_receive_message('SIM_STATE').alt < pad + climb:
+                        if self.get_sim_time_cached() - tstart > 20:
+                            raise NotAchievedException("%s: did not take off" % name)
+                    if how == "RTH":
+                        # the plan has climbed for 2 s then
+                        self.trigger_drone_show_rth(start, 7)
+                    else:
+                        self.delay_sim_time(0.6)  # the mode change itself takes about 0.4 s
+                        self.change_mode(how)
+                    if how == "LOITER":
+                        self.delay_sim_time(8)
+                        self.change_mode('LAND')
+                    self.wait_disarmed(timeout=60)
+                    self.set_rc(3, 1000)
+                    self.check_drone_show_abort(name, how)
+        finally:
+            self.context_pop()
+            self.disarm_vehicle(force=True)
+            os.remove(os.path.join("axio", "show.bin"))
+            self.reboot_sitl()
+
+    def check_drone_show_abort(self, name, how):
+        '''checks the last flight in the onboard log: how is LAND, LOITER or RTH'''
+        dfreader = self.dfreader_for_current_onboard_log()
+        takeoff = abort = stage = None
+        rth = False
+        offsets, sim = [], []
+        while True:
+            m = dfreader.recv_match(type=['SHOW', 'MODE', 'SHCL', 'SIM2', 'CRTH'])
+            if m is None:
+                break
+            t = m.TimeUS * 1e-6
+            if m.get_type() == 'SHOW':
+                if m.Stage == self.DRONE_SHOW_STAGE_TAKEOFF and stage != m.Stage:
+                    takeoff, abort, offsets, sim = t, None, [], sim[-100:]
+                    rth = False
+                    show_start = t - m.ClockMS * 1e-3
+                stage = m.Stage
+            elif m.get_type() == 'SHCL':
+                offsets.append((t, m.Pad + m.Rest))
+            elif m.get_type() == 'SIM2':
+                sim.append((t, -m.PD, -m.VD))
+            elif m.get_type() == 'CRTH':
+                rth = True
+            elif takeoff is not None and abort is None:
+                abort = t
+        if how == "RTH":
+            abort = show_start + 7  # on the show clock; the packet is logged when it arrives
+        if takeoff is None or abort is None or rth != (how == "RTH"):
+            raise NotAchievedException("%s: no abort found" % name)
+        ground = [h for (t, h, _) in sim if t < takeoff][-1]
+        left = [t for (t, h, _) in sim if h > ground + 0.05][0]
+        offset = [o for (t, o) in offsets if t <= abort][-1]
+        at_abort = [h for (t, h, _) in sim if t <= abort][-1]
+        after = [(t, h, v) for (t, h, v) in sim if t > abort]
+        highest = max(h for (_, h, _) in after)
+        flying = [(t, h, v) for (t, h, v) in after if h > ground + 0.05]
+        result = {
+            "abort_after_liftoff": abort - left,
+            "offset_at_abort": offset,
+            "height_at_abort": at_abort - ground,
+            "rises_by": highest - at_abort,
+            "fastest_sink": -min(v for (_, _, v) in flying),
+            "time_to_ground": flying[-1][0] - abort,
+        }
+        self.progress("MEASURED %s: %s" % (name, json.dumps({k: round(v, 3) for k, v in result.items()})))
+        if abs(offset) < 0.02:
+            raise NotAchievedException("%s: the offset was gone already" % name)
+        if how != "RTH" and offsets[-1][0] > abort + 0.1:
+            raise NotAchievedException("%s: the offset outlived the show" % name)
+        if result["rises_by"] > 0.6 or result["fastest_sink"] > 1:
+            raise NotAchievedException("%s: jumped" % name)
+        if how == "LOITER":
+            held = [h for (t, h, _) in after if abort + 2 < t < abort + 7]
+            if max(held) - min(held) > 0.1:
+                raise NotAchievedException("%s: does not hold its height" % name)
 
     def DroneShowShutdownBlackout(self):
         '''shutdown blackout: black is pushed before the ACK and re-pushed while latched'''
@@ -14834,6 +15033,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.DroneShowFollowFromPad,
              self.DroneShowPadHeightCheck,
              self.DroneShowPadHeightClimb,
+             self.DroneShowPadHeightAbort,
              self.DroneShowShutdownBlackout,
         ])
         return ret
