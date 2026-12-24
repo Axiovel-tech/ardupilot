@@ -1,0 +1,210 @@
+#include <AP_gtest.h>
+
+#include <functional>
+#include <vector>
+
+#include <AP_HAL/AP_HAL.h>
+#include <AP_Math/AP_Math.h>
+#include <AC_DroneShowManager/DroneShow_Climb.h>
+
+const AP_HAL::HAL& hal = AP_HAL::get_HAL();
+
+namespace {
+
+constexpr uint32_t STEP_MS = 20;
+constexpr float CLEAR_OF_PAD_M = 0.2f;
+
+struct Sample {
+    float t, planned, target, rate;
+};
+
+// Flies a plan with a drone that is always on its target. The plan is the
+// height above the planned start height at a time after the start of the tracking.
+std::vector<Sample> fly(
+    const std::function<float(float)>& plan, float pad_error, float rest_error,
+    float duration = 12, uint32_t start_ms = 1000
+) {
+    DroneShowClimb climb;
+    std::vector<Sample> result;
+    const float start_height = plan(0) + pad_error + rest_error;
+
+    climb.start(start_ms, pad_error + rest_error, pad_error);
+    for (uint32_t ms = 0; ms <= duration * 1000; ms += STEP_MS) {
+        const float t = ms * 0.001f;
+        const float planned_rate = (plan(t + 0.001f) - plan(t - 0.001f)) / 0.002f;
+        climb.update(start_ms + ms, plan(t), planned_rate);
+        const float target = plan(t) + climb.offset_m();
+        result.push_back({ t, plan(t), target, planned_rate + climb.offset_rate_ms() });
+        if (target - start_height >= CLEAR_OF_PAD_M) {
+            climb.set_clear_of_pad();
+        }
+    }
+    return result;
+}
+
+std::function<float(float)> climb_to(float rate, float height)
+{
+    return [=](float t) { return constrain_float(rate * t, 0, height); };
+}
+
+float largest_drop(const std::vector<Sample>& samples)
+{
+    float highest = samples.front().target, drop = 0;
+    for (const Sample& s : samples) {
+        highest = MAX(highest, s.target);
+        drop = MAX(drop, highest - s.target);
+    }
+    return drop;
+}
+
+float lowest_rate(const std::vector<Sample>& samples)
+{
+    float lowest = INFINITY;
+    for (const Sample& s : samples) {
+        lowest = MIN(lowest, s.rate);
+    }
+    return lowest;
+}
+
+float offset_gone_at(const std::vector<Sample>& samples)
+{
+    float gone_at = 0;
+    for (const Sample& s : samples) {
+        if (fabsf(s.target - s.planned) > 0.001f) {
+            gone_at = s.t + STEP_MS * 0.001f;
+        }
+    }
+    return gone_at;
+}
+
+}
+
+TEST(DroneShowClimb, NoOffsetWithoutStart)
+{
+    DroneShowClimb climb;
+    climb.set_clear_of_pad();
+    climb.update(5000, 1, 1);
+    EXPECT_FALSE(climb.is_active());
+    EXPECT_FLOAT_EQ(climb.offset_m(), 0);
+    EXPECT_FLOAT_EQ(climb.offset_rate_ms(), 0);
+}
+
+TEST(DroneShowClimb, StartsWhereTheDroneIs)
+{
+    DroneShowClimb climb;
+    climb.start(1000, 0.2f, 0.5f);
+    climb.update(1000, 0.02f, 0.1f);
+    EXPECT_TRUE(climb.is_active());
+    EXPECT_FLOAT_EQ(climb.pad_offset_m(), 0.5f);
+    EXPECT_FLOAT_EQ(climb.rest_offset_m(), -0.3f);
+    EXPECT_FLOAT_EQ(climb.offset_m(), 0.2f);
+    EXPECT_FLOAT_EQ(climb.offset_rate_ms(), 0);
+}
+
+TEST(DroneShowClimb, PadPartWaitsUntilClearOfPad)
+{
+    DroneShowClimb climb;
+    climb.start(0, 0.3f, 0.3f);
+    climb.update(10000, 5, 1);
+    EXPECT_FLOAT_EQ(climb.offset_m(), 0.3f);
+    EXPECT_TRUE(climb.is_active());
+}
+
+TEST(DroneShowClimb, RestFadesInTwoSeconds)
+{
+    DroneShowClimb climb;
+    climb.start(0, -0.4f, 0);
+    climb.update(1000, 0, 0);
+    EXPECT_FLOAT_EQ(climb.offset_m(), -0.2f);
+    EXPECT_FLOAT_EQ(climb.offset_rate_ms(), 0.3f);
+    climb.update(2000, 0, 0);
+    EXPECT_FLOAT_EQ(climb.offset_m(), 0);
+}
+
+TEST(DroneShowClimb, TooHighWaitsForThePlan)
+{
+    for (float rate : { 0.3f, 0.6f, 1.2f }) {
+        const auto samples = fly(climb_to(rate, 2.5f), 0.5f, 0);
+        EXPECT_LT(largest_drop(samples), 0.001f) << rate;
+        EXPECT_GE(lowest_rate(samples), 0) << rate;
+        EXPECT_NEAR(offset_gone_at(samples), MIN(1.0f / rate, 0.2f / rate + 6), 0.3f) << rate;
+    }
+}
+
+TEST(DroneShowClimb, TooLowClimbsFaster)
+{
+    const auto samples = fly(climb_to(0.6f, 2.5f), -0.5f, 0);
+    EXPECT_LT(largest_drop(samples), 0.001f);
+    EXPECT_GE(lowest_rate(samples), 0);
+    EXPECT_LT(offset_gone_at(samples), 8);
+}
+
+TEST(DroneShowClimb, LowShowSinksSlowly)
+{
+    const auto samples = fly(climb_to(0.6f, 0.5f), 0.5f, 0);
+    // at most 1.5 * 0.5 m / 6 s with the clock, once the plan is level
+    for (const Sample& s : samples) {
+        if (s.t > 1) {
+            EXPECT_GT(s.rate, -0.126f);
+        }
+    }
+    EXPECT_LT(offset_gone_at(samples), 8);
+}
+
+TEST(DroneShowClimb, LateStart)
+{
+    // The drone stands at the planned start height plus the pad error, while
+    // the plan is 2 s into its climb already
+    const auto late = [](float t) { return constrain_float(0.6f * (t + 2), 0, 2.5f); };
+    for (float pad_error : { -0.5f, 0.0f, 0.5f }) {
+        const auto samples = fly(late, pad_error, -1.2f);
+        EXPECT_NEAR(samples.front().target, pad_error, 0.001f);
+        EXPECT_LT(offset_gone_at(samples), 8) << pad_error;
+        EXPECT_LT(largest_drop(samples), 0.001f) << pad_error;
+    }
+}
+
+TEST(DroneShowClimb, RateIsTheDerivativeOfTheTarget)
+{
+    // a climb to 2 m in 4 s that starts and ends at rest
+    const auto plan = [](float t) { return 1 - cosf(constrain_float(t / 4, 0, 1) * M_PI); };
+    for (float pad_error : { -0.5f, 0.2f, 0.5f }) {
+        const auto samples = fly(plan, pad_error, -0.3f);
+        for (size_t i = 1; i < samples.size(); i++) {
+            const float mean_rate = (samples[i].rate + samples[i-1].rate) / 2;
+            EXPECT_NEAR((samples[i].target - samples[i-1].target) / (STEP_MS * 0.001f), mean_rate, 0.02f)
+                << "pad error " << pad_error << " at " << samples[i].t;
+        }
+    }
+}
+
+TEST(DroneShowClimb, DoesNotComeBackWhenThePlanSinks)
+{
+    DroneShowClimb climb;
+    climb.start(0, 0.4f, 0.4f);
+    climb.set_clear_of_pad();
+    climb.update(1000, 0.2f, 1);
+    climb.update(1500, 0.6f, 1);
+    const float offset = climb.offset_m();
+    EXPECT_LT(offset, 0.4f);
+    climb.update(1600, 0.4f, -1);
+    EXPECT_FLOAT_EQ(climb.offset_m(), offset);
+    EXPECT_FLOAT_EQ(climb.offset_rate_ms(), 0);
+}
+
+TEST(DroneShowClimb, LargeErrorDoesNotPushDown)
+{
+    EXPECT_LT(largest_drop(fly(climb_to(1, 8), 2, 0)), 0.001f);
+}
+
+TEST(DroneShowClimb, SurvivesTheWrapOfTheClock)
+{
+    const auto expected = fly(climb_to(0.6f, 2.5f), -0.3f, -0.1f);
+    const auto wrapped = fly(climb_to(0.6f, 2.5f), -0.3f, -0.1f, 12, UINT32_MAX - 1500);
+    ASSERT_EQ(expected.size(), wrapped.size());
+    for (size_t i = 0; i < expected.size(); i++) {
+        EXPECT_FLOAT_EQ(expected[i].target, wrapped[i].target);
+    }
+}
+
+AP_GTEST_MAIN()
