@@ -14565,11 +14565,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             for name, above_plan, late, expected_late in [
                 ("late-2s-plus-0.48", 0.48, -0.1, 2),
                 ("late-2s-minus-0.48", -0.48, -0.1, 2),
-                ("latest-start-plus-0.48", 0.48, 1.6, 3.8),
-                ("latest-start-minus-0.48", -0.48, 1.6, 3.8),
+                ("latest-start-plus-0.48", 0.48, 1.4, 3.6),
+                ("latest-start-minus-0.48", -0.48, 1.4, 3.6),
             ]:
-                # A drone that stands too high rises above a plan that is level already, and sinks to it
-                m = fly(name, above_plan, above_plan, late=takeoff_clock + late, max_target_drop=0.5)
+                m = fly(name, above_plan, above_plan, late=takeoff_clock + late)
                 measured_late = m["tracking_clock"] - tracking_clock
                 self.progress("Started to track the show %.2f s late" % measured_late)
                 expect(abs(measured_late - expected_late) < 0.4, "%s: %.2f s late" % (name, measured_late))

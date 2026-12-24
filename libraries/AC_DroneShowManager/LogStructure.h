@@ -263,7 +263,7 @@ struct PACKED log_ShowPadHeight {
 // @Field: Plan: Planned height, up from the EKF origin
 // @Field: Tgt: Height that the drone is asked to fly at, up from the EKF origin
 // @Field: VTgt: Climb rate that the drone is asked to fly at
-// @Field: Pad: Part of the offset that comes from the height of the pad
+// @Field: Pad: Part of the offset that comes from the height of the pad, less what a late start takes off a pad that is too high
 // @Field: Rest: Part of the offset that comes from a late start or a moved height estimate
 struct PACKED log_ShowClimb {
     LOG_PACKET_HEADER;

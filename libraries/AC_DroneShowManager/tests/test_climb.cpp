@@ -92,13 +92,29 @@ TEST(DroneShowClimb, NoOffsetWithoutStart)
 TEST(DroneShowClimb, StartsWhereTheDroneIs)
 {
     DroneShowClimb climb;
-    climb.start(1000, 0.2f, 0.5f);
+    climb.start(1000, -0.8f, -0.5f);
     climb.update(1000, 0.02f, 0.1f);
     EXPECT_TRUE(climb.is_active());
-    EXPECT_FLOAT_EQ(climb.pad_offset_m(), 0.5f);
+    EXPECT_FLOAT_EQ(climb.pad_offset_m(), -0.5f);
     EXPECT_FLOAT_EQ(climb.rest_offset_m(), -0.3f);
-    EXPECT_FLOAT_EQ(climb.offset_m(), 0.2f);
+    EXPECT_FLOAT_EQ(climb.offset_m(), -0.8f);
     EXPECT_FLOAT_EQ(climb.offset_rate_ms(), 0);
+}
+
+TEST(DroneShowClimb, LatenessIsTakenOffAHighPad)
+{
+    struct { float pad, rest, expected_pad, expected_rest; } cases[] = {
+        { 0.5f, -0.3f, 0.2f, 0 },
+        { 0.5f, -1.2f, 0, -0.7f },
+        { 0.5f, 0.1f, 0.5f, 0.1f },
+        { -0.5f, 0.3f, -0.5f, 0.3f },
+    };
+    for (const auto& c : cases) {
+        DroneShowClimb climb;
+        climb.start(0, c.pad + c.rest, c.pad);
+        EXPECT_NEAR(climb.pad_offset_m(), c.expected_pad, 1e-6f);
+        EXPECT_NEAR(climb.rest_offset_m(), c.expected_rest, 1e-6f);
+    }
 }
 
 TEST(DroneShowClimb, PadPartWaitsUntilClearOfPad)
@@ -162,6 +178,15 @@ TEST(DroneShowClimb, LateStart)
         EXPECT_LT(offset_gone_at(samples), 8) << pad_error;
         EXPECT_LT(largest_drop(samples), 0.001f) << pad_error;
     }
+}
+
+TEST(DroneShowClimb, LateStartStaysBelowALevelPlan)
+{
+    const auto samples = fly([](float) { return 2.0f; }, 0.5f, -2.0f);
+    for (const Sample& s : samples) {
+        EXPECT_LE(s.target, 2.0f);
+    }
+    EXPECT_LE(offset_gone_at(samples), 2.0f);
 }
 
 TEST(DroneShowClimb, RateIsTheDerivativeOfTheTarget)

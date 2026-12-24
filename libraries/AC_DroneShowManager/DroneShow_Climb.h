@@ -15,7 +15,8 @@
 //   a drone that stands too high it also fades out with the height that the plan
 //   gains, whichever is faster: the drone waits for the plan to come up to it.
 // - the rest: the start was late, or the height estimate moved while the motors
-//   were idling. It fades out with time from the start of the tracking.
+//   were idling. It fades out with time from the start of the tracking. A rest
+//   below the plan is first taken off a pad part above it.
 class DroneShowClimb {
 public:
     // Forgets the climb; the offset is zero from now on

@@ -52,6 +52,15 @@ void DroneShowClimb::start(uint32_t now_ms, float height_error_m, float pad_erro
     _started_at_ms = now_ms;
     _pad_error_m = pad_error_m;
     _rest_error_m = height_error_m - pad_error_m;
+
+    // The plan of a late drone is above it already, so there is less for a drone
+    // that stands too high to wait for, or nothing. Without this it would rise
+    // above a plan that is level by then, and sink back to it.
+    if (_pad_error_m > 0.0f && _rest_error_m < 0.0f) {
+        const float covered_m = MIN(_pad_error_m, -_rest_error_m);
+        _pad_error_m -= covered_m;
+        _rest_error_m += covered_m;
+    }
 }
 
 void DroneShowClimb::update(uint32_t now_ms, float planned_height_m, float planned_climb_rate_ms)
