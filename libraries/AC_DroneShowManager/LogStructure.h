@@ -12,7 +12,9 @@
     LOG_SHOW_IDENTITY_MSG, \
     LOG_SHOW_CLOCK_MSG, \
     LOG_SHOW_CLOCK_COMMIT_MSG, \
-    LOG_SHOW_SCHEDULE_MSG
+    LOG_SHOW_SCHEDULE_MSG, \
+    LOG_SHOW_PAD_HEIGHT_MSG, \
+    LOG_SHOW_CLIMB_MSG
 
 // @LoggerMessage: SHOW
 // @Description: Drone show mode information
@@ -139,10 +141,10 @@ struct PACKED log_CollectiveRTHTrigger {
 // @Field: FF: Acceleration feed-forward: bit 0 enabled, bit 1 clipped to SHOW_ACC_FF_MAX in this command (the A* fields are the unclipped reference)
 // @Field: PN: Reference position, North of the EKF origin
 // @Field: PE: Reference position, East of the EKF origin
-// @Field: PU: Reference position, up from the EKF origin
+// @Field: PU: Reference position, up from the EKF origin, with the height offset of a climb from the pad (SHCL)
 // @Field: VN: Reference velocity, North
 // @Field: VE: Reference velocity, East
-// @Field: VU: Reference velocity, up
+// @Field: VU: Reference velocity, up, with the height offset of a climb from the pad (SHCL)
 // @Field: AN: Reference acceleration, North
 // @Field: AE: Reference acceleration, East
 // @Field: AU: Reference acceleration, up
@@ -235,6 +237,44 @@ struct PACKED log_ShowSchedule {
     uint8_t action;
 };
 
+// @LoggerMessage: SHPH
+// @Description: Check of the height of the takeoff pad, written if SHOW_ORIGIN_AMSL is set, when the motors are armed and when the takeoff is refused
+// @Field: TimeUS: Time since system startup
+// @Field: H: Height of the drone at rest, average of 3 s with the motors off (AMSL)
+// @Field: Ref: Height reference of the show (AMSL)
+// @Field: Plan: Planned height of the pad above the reference
+// @Field: Ofs: Common height offset of the pads (SHOW_PAD_OFS_Z)
+// @Field: Max: Largest allowed error (SHOW_TKOFF_ERR_Z)
+// @Field: Res: Result: 0 not checked, 1 ok, 2 no height at rest, 3 error above Max, 4 too far from the planned height
+struct PACKED log_ShowPadHeight {
+    LOG_PACKET_HEADER;
+    uint64_t time_us;
+    float rest_height;
+    float reference;
+    float planned_height;
+    float offset;
+    float margin;
+    uint8_t result;
+};
+
+// @LoggerMessage: SHCL
+// @Description: Height offset of a climb that follows the show from the pad (SHOW_FOLLOW_ALT), written with every guided command until the offset is gone
+// @Field: TimeUS: Time since system startup
+// @Field: Plan: Planned height, up from the EKF origin
+// @Field: Tgt: Height that the drone is asked to fly at, up from the EKF origin
+// @Field: VTgt: Climb rate that the drone is asked to fly at
+// @Field: Pad: Part of the offset that comes from the height of the pad
+// @Field: Rest: Part of the offset that comes from a late start or a moved height estimate
+struct PACKED log_ShowClimb {
+    LOG_PACKET_HEADER;
+    uint64_t time_us;
+    float planned;
+    float target;
+    float target_rate;
+    float pad_offset;
+    float rest_offset;
+};
+
 #define LOG_STRUCTURE_FROM_DRONE_SHOW \
     { LOG_DRONE_SHOW_MSG, sizeof(log_DroneShowStatus),                  \
       "SHOW", "QiBBifffBBBff", "TimeUS,ClockMS,Stage,Scene,SceneMS,X,Y,Z,R,G,B,HDist,VDist", "ss--smmm---mm", "FC--C--------" }, \
@@ -255,4 +295,8 @@ struct PACKED log_ShowSchedule {
     { LOG_SHOW_CLOCK_COMMIT_MSG, sizeof(log_ShowClockCommit),            \
       "SCOM", "QQQqBH", "TimeUS,Start,LStart,Off,Valid,Id", "ssss--", "FFFF--" }, \
     { LOG_SHOW_SCHEDULE_MSG, sizeof(log_ShowSchedule),                   \
-      "SSCH", "QHQB", "TimeUS,Id,Start,Act", "s-s-", "F-F-" }
+      "SSCH", "QHQB", "TimeUS,Id,Start,Act", "s-s-", "F-F-" }, \
+    { LOG_SHOW_PAD_HEIGHT_MSG, sizeof(log_ShowPadHeight),                \
+      "SHPH", "QfffffB", "TimeUS,H,Ref,Plan,Ofs,Max,Res", "smmmmm-", "F00000-" }, \
+    { LOG_SHOW_CLIMB_MSG, sizeof(log_ShowClimb),                         \
+      "SHCL", "Qfffff", "TimeUS,Plan,Tgt,VTgt,Pad,Rest", "smmnmm", "F00000" }

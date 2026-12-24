@@ -1,5 +1,7 @@
 #include "AC_DroneShowManager.h"
 
+#include <AP_AHRS/AP_AHRS.h>
+#include <AP_Motors/AP_Motors.h>
 #include <GCS_MAVLink/GCS.h>
 
 bool AC_DroneShowManager::get_global_takeoff_position(Location& loc) const
@@ -124,6 +126,159 @@ bool AC_DroneShowManager::notify_takeoff_attempt()
 
 exit:
     return true;
+}
+
+void AC_DroneShowManager::begin_climb_from_pad(float height_above_ekf_origin_m)
+{
+    _climb_start_height_m = height_above_ekf_origin_m;
+    _climb_start_pending = true;
+}
+
+void AC_DroneShowManager::_add_climb_offset(GuidedModeCommand& command)
+{
+    const float planned_height_m = command.pos.z * 0.01f;
+    const uint32_t now = AP_HAL::millis();
+
+    if (_climb_start_pending) {
+        _climb_start_pending = false;
+        _climb.start(now, _climb_start_height_m - planned_height_m, _get_pad_height_error_m());
+    }
+
+    if (!_climb.is_active()) {
+        return;
+    }
+
+    _climb.update(now, planned_height_m, command.vel.z * 0.01f);
+    command.pos.z += _climb.offset_m() * 100.0f;
+    command.vel.z += _climb.offset_rate_ms() * 100.0f;
+
+#if HAL_LOGGING_ENABLED
+    write_show_climb_log_message(planned_height_m, command);
+#endif
+}
+
+float AC_DroneShowManager::_get_pad_height_error_m() const
+{
+    float reference_m;
+
+    if (
+        !_show_coordinate_system.origin_amsl_valid || isnan(_rest_height_m) ||
+        !_get_height_above_ekf_origin_m(_show_coordinate_system.origin_amsl_mm, reference_m)
+    ) {
+        return 0.0f;
+    }
+
+    return _rest_height_m - reference_m - _takeoff_position_mm.z * 0.001f;
+}
+
+bool AC_DroneShowManager::_get_height_above_ekf_origin_m(int32_t amsl_mm, float& height_m)
+{
+    Location ekf_origin;
+
+    if (!AP::ahrs().get_origin(ekf_origin)) {
+        return false;
+    }
+
+    height_m = (amsl_mm - ekf_origin.alt * 10 /* [cm] -> [mm] */) * 0.001f;
+    return true;
+}
+
+void AC_DroneShowManager::_sample_rest_height()
+{
+    Vector3f pos;
+
+    if (AP::motors() && AP::motors()->armed()) {
+        // The height estimate can sink while the motors are idling. The last
+        // average that the preflight checks took stays valid.
+        _rest_height.clear();
+        return;
+    }
+
+    if (get_current_relative_position_NED_origin(pos)) {
+        _rest_height.add(AP_HAL::millis(), -pos.z);
+    } else {
+        _rest_height.clear();
+    }
+}
+
+void AC_DroneShowManager::_update_pad_height_check()
+{
+    const bool armed = AP::motors() && AP::motors()->armed();
+    float reference_m = 0.0f;
+
+    if (!armed && !_rest_height.get_average(_rest_height_m)) {
+        _rest_height_m = NAN;
+    }
+
+    // Both values are read from the parameters, which are always written
+    // together, and not from the tentative coordinate system, which follows
+    // the parameters with a delay
+    if (
+        !has_explicit_show_altitude_set_by_user() ||
+        !is_positive(_params.max_z_placement_error_m) ||
+        !loaded_show_data_successfully()
+    ) {
+        _pad_height_result = DroneShowPadHeightResult::NotChecked;
+    } else if (isnan(_rest_height_m) || !_get_height_above_ekf_origin_m(_params.origin_amsl_mm, reference_m)) {
+        _pad_height_result = DroneShowPadHeightResult::NotMeasured;
+    } else {
+        _pad_height_result = check_drone_show_pad_height(
+            _rest_height_m - reference_m, _takeoff_position_mm.z * 0.001f,
+            _params.pad_height_offset_m, _params.max_z_placement_error_m
+        );
+    }
+}
+
+bool AC_DroneShowManager::_is_at_takeoff_height() const
+{
+    return (
+        _pad_height_result == DroneShowPadHeightResult::NotChecked ||
+        _pad_height_result == DroneShowPadHeightResult::Ok
+    );
+}
+
+void AC_DroneShowManager::_report_wrong_pad_height()
+{
+    const uint32_t now = AP_HAL::millis();
+    float reference_m;
+
+    if (
+        _pad_height_result == _last_reported_pad_height_result &&
+        now - _pad_height_reported_at_msec < PAD_HEIGHT_REPORT_INTERVAL_MSEC
+    ) {
+        return;
+    }
+
+    _last_reported_pad_height_result = _pad_height_result;
+    _pad_height_reported_at_msec = now;
+
+#if HAL_LOGGING_ENABLED
+    write_pad_height_log_message();
+#endif
+
+    if (
+        _pad_height_result == DroneShowPadHeightResult::NotMeasured ||
+        !_get_height_above_ekf_origin_m(_params.origin_amsl_mm, reference_m)
+    ) {
+        gcs().send_text(MAV_SEVERITY_WARNING, "Pad height not measured yet, takeoff refused");
+        return;
+    }
+
+    // Heights above the height reference of the show
+    const float height_m = _rest_height_m - reference_m;
+    const float planned_height_m = _takeoff_position_mm.z * 0.001f;
+
+    if (_pad_height_result == DroneShowPadHeightResult::OverLimit) {
+        gcs().send_text(
+            MAV_SEVERITY_WARNING, "Pad at %.2f m, planned %.2f m: over %.1f m limit",
+            height_m, planned_height_m, DRONE_SHOW_MAX_PAD_HEIGHT_ERROR_M
+        );
+    } else {
+        gcs().send_text(
+            MAV_SEVERITY_WARNING, "Pad at %.2f m, expected %.2f m: takeoff refused",
+            height_m, planned_height_m + _params.pad_height_offset_m
+        );
+    }
 }
 
 bool AC_DroneShowManager::_is_at_takeoff_position_xy(float xy_threshold) const

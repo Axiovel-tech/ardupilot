@@ -408,7 +408,24 @@ const AP_Param::GroupInfo AC_DroneShowManager::var_info[] = {
     // @User: Advanced
     AP_GROUPINFO("MAX_ESC_ERR", 39, AC_DroneShowManager, _params.max_esc_error_rate_pcnt, DEFAULT_MAX_ESC_ERROR_RATE_PCNT),
 
-    // Currently used max parameter ID: 40; update this if you add more parameters.
+    // @Param: PAD_OFS_Z
+    // @DisplayName: Common height offset of the pads
+    // @Description: Height by which all the takeoff pads are known to be higher (positive) or lower (negative) than the show file and SHOW_ORIGIN_AMSL say, as measured on the ground. The pad height check of SHOW_TKOFF_ERR_Z allows for it; the show is still flown at its planned height above SHOW_ORIGIN_AMSL. Set together with SHOW_ORIGIN_AMSL when the show is configured.
+    // @Range: -0.5 0.5
+    // @Units: m
+    // @User: Standard
+    AP_GROUPINFO("PAD_OFS_Z", 62, AC_DroneShowManager, _params.pad_height_offset_m, 0.0f),
+
+    // @Param: TKOFF_ERR_Z
+    // @DisplayName: Maximum placement error in height
+    // @Description: Maximum difference, up or down, between the height of the drone at rest and the planned height of its pad (corrected by SHOW_PAD_OFS_Z) that we tolerate before takeoff. Used only if SHOW_ORIGIN_AMSL is set. A drone more than 0.5 m away from the planned height of its pad is refused whatever this value and SHOW_PAD_OFS_Z are. Zero to turn off the height check.
+    // @Range: 0 0.5
+    // @Increment: 0.01
+    // @Units: m
+    // @User: Standard
+    AP_GROUPINFO("TKOFF_ERR_Z", 63, AC_DroneShowManager, _params.max_z_placement_error_m, 0.0f),
+
+    // Currently used max parameter ID: 63, which is also the largest possible one.
     // Note that the max parameter ID may appear in the middle of the above list.
 
     AP_GROUPEND

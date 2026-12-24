@@ -52,6 +52,12 @@ AC_DroneShowManager::AC_DroneShowManager() :
     _show_schedule_id(0),
     _dropped_start_cluster_usec(0),
     _last_show_schedule_log(),
+    _rest_height_m(NAN),
+    _pad_height_result(DroneShowPadHeightResult::NotChecked),
+    _last_reported_pad_height_result(DroneShowPadHeightResult::NotChecked),
+    _pad_height_reported_at_msec(0),
+    _climb_start_pending(false),
+    _climb_start_height_m(0),
     _stage_in_drone_show_mode(DroneShow_Off),
     _trajectory_is_circular(false),
     _controller_update_delta_msec(1000 / DEFAULT_UPDATE_RATE_HZ),
@@ -155,9 +161,13 @@ bool AC_DroneShowManager::clear_scheduled_start_time(bool force)
 }
 
 bool AC_DroneShowManager::configure_show_coordinate_system(
-    int32_t lat, int32_t lng, int32_t amsl_mm, float orientation_deg
+    int32_t lat, int32_t lng, int32_t amsl_mm, float orientation_deg, float pad_height_offset_m
 ) {
     if (!check_latlng(lat, lng)) {
+        return false;
+    }
+
+    if (!isfinite(pad_height_offset_m)) {
         return false;
     }
 
@@ -172,6 +182,7 @@ bool AC_DroneShowManager::configure_show_coordinate_system(
     _params.origin_lng.set_and_save(lng);
     _params.origin_amsl_mm.set_and_save(amsl_mm);
     _params.orientation_deg.set_and_save(orientation_deg);
+    _params.pad_height_offset_m.set_and_save(pad_height_offset_m);
 
 #if HAL_LOGGING_ENABLED
     // Log the new values
@@ -181,8 +192,12 @@ bool AC_DroneShowManager::configure_show_coordinate_system(
         logger->Write_Parameter("SHOW_ORIGIN_LNG", static_cast<float>(lng));
         logger->Write_Parameter("SHOW_ORIGIN_AMSL", static_cast<float>(amsl_mm));
         logger->Write_Parameter("SHOW_ORIENTATION", static_cast<float>(orientation_deg));
+        logger->Write_Parameter("SHOW_PAD_OFS_Z", pad_height_offset_m);
     }
 #endif
+
+    // Do not let the result for the old values stand until the next check
+    _update_preflight_check_result(/* force = */ true);
 
     return true;
 }
@@ -221,6 +236,7 @@ bool AC_DroneShowManager::get_current_guided_mode_command_to_send(
     // static uint8_t counter = 0;
 
     float elapsed = get_elapsed_time_since_start_sec();
+    float alt_remainder_cm;
     float yaw_cd = default_yaw_cd;
     float yaw_rate_cd_s = 0;
     
@@ -228,7 +244,7 @@ bool AC_DroneShowManager::get_current_guided_mode_command_to_send(
     command.yaw_cd = default_yaw_cd;
     _accel_ff_clipped = false;
 
-    if (!get_desired_global_position_at_seconds(elapsed, loc))
+    if (!get_desired_global_position_at_seconds(elapsed, loc, &alt_remainder_cm))
     {
         // Unable to get desired position. This is either because we have now reached
         // the end of the trajectory or because the show controller produced an output
@@ -265,6 +281,8 @@ bool AC_DroneShowManager::get_current_guided_mode_command_to_send(
 
     if (loc.get_vector_from_origin_NEU(command.pos))
     {
+        command.pos.z += alt_remainder_cm;
+
         /*
         counter++;
         if (counter > 4) {
@@ -404,6 +422,8 @@ bool AC_DroneShowManager::get_current_guided_mode_command_to_send(
             }
         }
 
+        _add_climb_offset(command);
+
         // Prevent invalid position information from leaking into the guided
         // mode controller
         if (command.pos.is_nan() || command.pos.is_inf())
@@ -443,13 +463,13 @@ const sb_control_output_t* AC_DroneShowManager::_get_raw_show_control_output_at_
     return sb_show_controller_get_current_output(&_show_controller);
 }
 
-bool AC_DroneShowManager::get_desired_global_position_at_seconds(float time, Location& loc)
+bool AC_DroneShowManager::get_desired_global_position_at_seconds(float time, Location& loc, float* alt_remainder_cm)
 {
     GdmbReference ref;
     if (_get_gdmb_reference_at_seconds(time, ref))
     {
         const sb_vector3_t position_mm { ref.pos_m.x * 1000.0f, ref.pos_m.y * 1000.0f, ref.pos_m.z * 1000.0f };
-        _show_coordinate_system.convert_show_to_global_coordinate(position_mm, loc);
+        _show_coordinate_system.convert_show_to_global_coordinate(position_mm, loc, alt_remainder_cm);
         return true;
     }
 
@@ -461,7 +481,7 @@ bool AC_DroneShowManager::get_desired_global_position_at_seconds(float time, Loc
         return false;
     }
 
-    _show_coordinate_system.convert_show_to_global_coordinate(position, loc);
+    _show_coordinate_system.convert_show_to_global_coordinate(position, loc, alt_remainder_cm);
     return true;
 }
 
@@ -636,6 +656,11 @@ void AC_DroneShowManager::notify_drone_show_mode_entered_stage(DroneShowModeStag
     // last one in the landing, loiter or error stages
     if (stage != DroneShow_Performing) {
         _gdmb_reference_valid = false;
+
+        // The offset of a climb from the pad starts in the takeoff stage and
+        // goes on into the performance; it never outlives them
+        _climb_start_pending = false;
+        _climb.reset();
     }
 
     // Force-update preflight checks so we see the errors immediately if we
@@ -750,6 +775,9 @@ void AC_DroneShowManager::update()
     const bool armed = AP::motors() && AP::motors()->armed();
     if (armed && !_was_armed) {
         _announce_show_identity_at_arming();
+#if HAL_LOGGING_ENABLED
+        write_pad_height_log_message();
+#endif
     }
     _was_armed = armed;
 
@@ -765,6 +793,7 @@ void AC_DroneShowManager::update()
         _update_start_time_from_show_clock();
         _check_events();
         _check_radio_failsafe();
+        _sample_rest_height();
         _update_preflight_check_result();
         _trigger_show_events();
         _update_lights();
@@ -919,6 +948,7 @@ void AC_DroneShowManager::_update_preflight_check_result(bool force)
     last_updated_at = now;
 
     _preflight_check_failures = 0;
+    _update_pad_height_check();
 
     if (_stage_in_drone_show_mode != DroneShow_WaitForStartTime) {
         /* We are not in the "waiting for start time" stage so we don't perform
@@ -936,6 +966,11 @@ void AC_DroneShowManager::_update_preflight_check_result(bool force)
 
     if (_tentative_show_coordinate_system.is_valid() && !_is_at_takeoff_position_xy()) {
         _preflight_check_failures |= DroneShowPreflightCheck_NotAtTakeoffPosition;
+    }
+
+    if (!_is_at_takeoff_height()) {
+        _preflight_check_failures |= DroneShowPreflightCheck_NotAtTakeoffPosition;
+        _report_wrong_pad_height();
     }
 }
 
@@ -992,9 +1027,9 @@ void AC_DroneShowManager::ShowCoordinateSystem::convert_global_to_show_coordinat
 }
 
 void AC_DroneShowManager::ShowCoordinateSystem::convert_show_to_global_coordinate(
-    sb_vector3_t vec, Location& loc
+    sb_vector3_t vec, Location& loc, float* alt_remainder_cm
 ) const {
-    float offset_north, offset_east, altitude;
+    float offset_north, offset_east;
     
     // We need to rotate the X axis by -orientation_rad radians so it points
     // North. At the same time, we also flip the Y axis so it points East and
@@ -1003,10 +1038,9 @@ void AC_DroneShowManager::ShowCoordinateSystem::convert_show_to_global_coordinat
     offset_east = sinf(orientation_rad) * vec.x - cosf(orientation_rad) * vec.y;
 
     // We have millimeters so far, need to convert the North and East offsets
-    // to meters in the XY plane first. In the Z axis, we will need centimeters.
+    // to meters in the XY plane first.
     offset_north = offset_north / 1000.0f; // [mm] -> [m]
     offset_east = offset_east / 1000.0f;   // [mm] -> [m]
-    altitude = vec.z / 10.0f;              // [mm] -> [cm]
 
     // Finally, we need to offset the show origin with the calculated North and
     // East offset to get a global position
@@ -1015,22 +1049,23 @@ void AC_DroneShowManager::ShowCoordinateSystem::convert_show_to_global_coordinat
     loc.lat = origin_lat;
     loc.lng = origin_lng;
 
-    if (origin_amsl_valid) {
-        // Show is controlled in AMSL
-        loc.set_alt_cm(
-            static_cast<int32_t>(altitude) /* [cm] */ +
-            origin_amsl_mm / 10.0 /* [mm] -> [cm] */,
-            Location::AltFrame::ABSOLUTE
-        );
-    } else {
-        // Show is controlled in AGL. We use altitude above home because the
-        // EKF origin could be anywhere -- it is typically established early
-        // during the initialization process, while the home is set to the
-        // point where the drone is armed.
-        loc.set_alt_cm(
-            static_cast<int32_t>(altitude) /* [cm] */,
-            Location::AltFrame::ABOVE_HOME
-        );
+    // The show is controlled in AMSL if the altitude of its origin is known,
+    // otherwise in AGL. In AGL we use altitude above home because the EKF
+    // origin could be anywhere -- it is typically established early during the
+    // initialization process, while the home is set to the point where the
+    // drone is armed.
+    //
+    // A Location holds whole centimeters, so the rest is returned separately.
+    const int32_t origin_mm = origin_amsl_valid ? origin_amsl_mm : 0;
+    const float above_origin_cm = (vec.z + origin_mm % 10) / 10.0f;   // [mm] -> [cm]
+    const int32_t whole_cm = static_cast<int32_t>(above_origin_cm);
+
+    loc.set_alt_cm(
+        origin_mm / 10 /* [mm] -> [cm] */ + whole_cm,
+        origin_amsl_valid ? Location::AltFrame::ABSOLUTE : Location::AltFrame::ABOVE_HOME
+    );
+    if (alt_remainder_cm) {
+        *alt_remainder_cm = above_origin_cm - whole_cm;
     }
 
     loc.offset(offset_north, offset_east);

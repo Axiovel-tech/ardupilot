@@ -121,16 +121,10 @@ private:
     // away from home since arming while the motors were idling on the pad.
     int32_t _liftoff_pad_alt_above_home_cm;
 
-    // After a takeoff from the pad: height of the estimate above the show
-    // trajectory at the moment the tracking started, in meters, and that
-    // moment. The trajectory is followed with this offset at first, so the
-    // drone does not jump to make up for a height estimate that moved while
-    // the motors were idling on the pad; the offset then fades out.
-    float _liftoff_offset_up_m;
-    uint32_t _liftoff_tracking_started_ms;
-
     // While following from the pad: vertical target taken from the show
-    // trajectory (NED, meters), refreshed at the control rate of the show.
+    // trajectory (NED, meters), refreshed at the control rate of the show. The
+    // show manager adds the difference between the height of the drone and the
+    // trajectory at the start of the tracking, and fades it out.
     float _liftoff_target_pos_d_m;
     float _liftoff_target_vel_d_ms;
     float _liftoff_target_accel_d_mss;
@@ -184,7 +178,6 @@ private:
     bool liftoff_run() WARN_IF_UNUSED;
     bool liftoff_update_target() WARN_IF_UNUSED;
     bool liftoff_completed() const;
-    float liftoff_offset_up_m(float& rate_up_ms) const;
 
     void performing_start();
     void performing_run();
