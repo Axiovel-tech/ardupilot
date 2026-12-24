@@ -110,7 +110,7 @@ void AC_DroneShowManager::write_show_reference_log_message(float time)
         vel_u        : vel_cms.z / 100.0f + _climb.offset_rate_ms(),
         acc_n        : acc_cmss.x / 100.0f,
         acc_e        : acc_cmss.y / 100.0f,
-        acc_u        : acc_cmss.z / 100.0f,
+        acc_u        : acc_cmss.z / 100.0f + _climb.offset_accel_mss(),
         n            : actual_ned_m.x,
         e            : actual_ned_m.y,
         u            : -actual_ned_m.z,

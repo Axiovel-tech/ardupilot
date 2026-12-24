@@ -134,10 +134,10 @@ void AC_DroneShowManager::begin_climb_from_pad(float height_above_ekf_origin_m)
     _climb_start_pending = true;
 }
 
-void AC_DroneShowManager::_add_climb_offset(GuidedModeCommand& command)
+void AC_DroneShowManager::_update_climb(float planned_height_m, float elapsed_sec)
 {
-    const float planned_height_m = command.pos.z * 0.01f;
     const uint32_t now = AP_HAL::millis();
+    Vector3f vel_cms, accel_cmss;
 
     if (_climb_start_pending) {
         _climb_start_pending = false;
@@ -148,13 +148,15 @@ void AC_DroneShowManager::_add_climb_offset(GuidedModeCommand& command)
         return;
     }
 
-    _climb.update(now, planned_height_m, command.vel.z * 0.01f);
-    command.pos.z += _climb.offset_m() * 100.0f;
-    command.vel.z += _climb.offset_rate_ms() * 100.0f;
+    // The plan itself, without the feed-forward gains of the guided command
+    if (!get_desired_velocity_neu_in_cms_per_seconds_at_seconds(elapsed_sec, vel_cms)) {
+        vel_cms.zero();
+    }
+    if (!get_desired_acceleration_neu_in_cms_per_seconds_squared_at_seconds(elapsed_sec, accel_cmss)) {
+        accel_cmss.zero();
+    }
 
-#if HAL_LOGGING_ENABLED
-    write_show_climb_log_message(planned_height_m, command);
-#endif
+    _climb.update(now, planned_height_m, vel_cms.z * 0.01f, accel_cmss.z * 0.01f);
 }
 
 float AC_DroneShowManager::_get_pad_height_error_m() const

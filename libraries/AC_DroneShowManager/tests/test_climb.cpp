@@ -15,7 +15,7 @@ constexpr uint32_t STEP_MS = 20;
 constexpr float CLEAR_OF_PAD_M = 0.2f;
 
 struct Sample {
-    float t, planned, target, rate;
+    float t, planned, target, rate, accel;
 };
 
 // Flies a plan with a drone that is always on its target. The plan is the
@@ -31,10 +31,12 @@ std::vector<Sample> fly(
     climb.start(start_ms, pad_error + rest_error, pad_error);
     for (uint32_t ms = 0; ms <= duration * 1000; ms += STEP_MS) {
         const float t = ms * 0.001f;
-        const float planned_rate = (plan(t + 0.001f) - plan(t - 0.001f)) / 0.002f;
-        climb.update(start_ms + ms, plan(t), planned_rate);
+        const float planned_rate = (plan(t + 0.01f) - plan(t - 0.01f)) / 0.02f;
+        const float planned_accel = (plan(t + 0.05f) - 2 * plan(t) + plan(t - 0.05f)) / 0.0025f;
+        climb.update(start_ms + ms, plan(t), planned_rate, planned_accel);
         const float target = plan(t) + climb.offset_m();
-        result.push_back({ t, plan(t), target, planned_rate + climb.offset_rate_ms() });
+        result.push_back({ t, plan(t), target, planned_rate + climb.offset_rate_ms(),
+                           planned_accel + climb.offset_accel_mss() });
         if (target - start_height >= CLEAR_OF_PAD_M) {
             climb.set_clear_of_pad();
         }
@@ -45,6 +47,24 @@ std::vector<Sample> fly(
 std::function<float(float)> climb_to(float rate, float height)
 {
     return [=](float t) { return constrain_float(rate * t, 0, height); };
+}
+
+// Climb of a show: from rest to rest with a smooth acceleration, as the show files have it
+std::function<float(float)> smooth_climb(float height, float duration)
+{
+    return [=](float t) {
+        const float s = constrain_float(t / duration, 0, 1);
+        return height * s * s * s * (10 - 15 * s + 6 * s * s);
+    };
+}
+
+float largest_accel(const std::vector<Sample>& samples)
+{
+    float largest = 0;
+    for (const Sample& s : samples) {
+        largest = MAX(largest, fabsf(s.accel));
+    }
+    return largest;
 }
 
 float largest_drop(const std::vector<Sample>& samples)
@@ -83,7 +103,7 @@ TEST(DroneShowClimb, NoOffsetWithoutStart)
 {
     DroneShowClimb climb;
     climb.set_clear_of_pad();
-    climb.update(5000, 1, 1);
+    climb.update(5000, 1, 1, 0);
     EXPECT_FALSE(climb.is_active());
     EXPECT_FLOAT_EQ(climb.offset_m(), 0);
     EXPECT_FLOAT_EQ(climb.offset_rate_ms(), 0);
@@ -93,7 +113,7 @@ TEST(DroneShowClimb, StartsWhereTheDroneIs)
 {
     DroneShowClimb climb;
     climb.start(1000, -0.8f, -0.5f);
-    climb.update(1000, 0.02f, 0.1f);
+    climb.update(1000, 0.02f, 0.1f, 0);
     EXPECT_TRUE(climb.is_active());
     EXPECT_FLOAT_EQ(climb.pad_offset_m(), -0.5f);
     EXPECT_FLOAT_EQ(climb.rest_offset_m(), -0.3f);
@@ -121,7 +141,7 @@ TEST(DroneShowClimb, PadPartWaitsUntilClearOfPad)
 {
     DroneShowClimb climb;
     climb.start(0, 0.3f, 0.3f);
-    climb.update(10000, 5, 1);
+    climb.update(10000, 5, 1, 0);
     EXPECT_FLOAT_EQ(climb.offset_m(), 0.3f);
     EXPECT_TRUE(climb.is_active());
 }
@@ -130,10 +150,10 @@ TEST(DroneShowClimb, RestFadesInTwoSeconds)
 {
     DroneShowClimb climb;
     climb.start(0, -0.4f, 0);
-    climb.update(1000, 0, 0);
+    climb.update(1000, 0, 0, 0);
     EXPECT_FLOAT_EQ(climb.offset_m(), -0.2f);
     EXPECT_FLOAT_EQ(climb.offset_rate_ms(), 0.3f);
-    climb.update(2000, 0, 0);
+    climb.update(2000, 0, 0, 0);
     EXPECT_FLOAT_EQ(climb.offset_m(), 0);
 }
 
@@ -143,7 +163,8 @@ TEST(DroneShowClimb, TooHighWaitsForThePlan)
         const auto samples = fly(climb_to(rate, 2.5f), 0.5f, 0);
         EXPECT_LT(largest_drop(samples), 0.001f) << rate;
         EXPECT_GE(lowest_rate(samples), 0) << rate;
-        EXPECT_NEAR(offset_gone_at(samples), MIN(1.0f / rate, 0.2f / rate + 6), 0.3f) << rate;
+        // 0.2 m until clear of the pad, then 0.8 m of climb, or longer if that asks for more than 2 m/s/s
+        EXPECT_NEAR(offset_gone_at(samples), 0.2f / rate + MAX(0.8f / rate, sqrtf(6 * 0.5f / 2)), 0.1f) << rate;
     }
 }
 
@@ -203,18 +224,54 @@ TEST(DroneShowClimb, RateIsTheDerivativeOfTheTarget)
     }
 }
 
+TEST(DroneShowClimb, AccelIsTheDerivativeOfTheRate)
+{
+    for (float pad_error : { -0.5f, 0.15f, 0.48f }) {
+        const auto samples = fly(smooth_climb(3, 4), pad_error, 0.1f);
+        for (size_t i = 1; i < samples.size(); i++) {
+            const float mean_accel = (samples[i].accel + samples[i-1].accel) / 2;
+            // steps only where a fade starts or ends
+            if (fabsf(samples[i].accel - samples[i-1].accel) < 0.5f) {
+                EXPECT_NEAR((samples[i].rate - samples[i-1].rate) / (STEP_MS * 0.001f), mean_accel, 0.25f)
+                    << "pad error " << pad_error << " at " << samples[i].t;
+            }
+        }
+    }
+}
+
+TEST(DroneShowClimb, TargetIsFlyable)
+{
+    // (height, duration) up to 1.56 m/s
+    const float climbs[][2] = { {1.2f, 10}, {2, 4}, {2, 3}, {2.5f, 3}, {3, 4}, {3, 3.75f}, {5, 6} };
+    for (const auto& climb : climbs) {
+        for (float pad_error : { -0.48f, 0.15f, 0.3f, 0.48f }) {
+            const auto samples = fly(smooth_climb(climb[0], climb[1]), pad_error, 0);
+            // AXIOLIGHT-REVB: WP_ACC_Z 5 m/s/s, of which SHOW_ACC_FF_MAX leaves 3.5 to the show
+            EXPECT_LT(largest_accel(samples), 3) << climb[0] << " m in " << climb[1] << " s, " << pad_error;
+            EXPECT_LT(largest_drop(samples), 0.001f) << climb[0] << " m in " << climb[1] << " s, " << pad_error;
+            float clear_at = 0;
+            while (samples[clear_at / (STEP_MS * 0.001f)].target < pad_error + CLEAR_OF_PAD_M) {
+                clear_at += STEP_MS * 0.001f;
+            }
+            EXPECT_LT(offset_gone_at(samples), clear_at + 6.1f) << climb[0] << " m in " << climb[1] << " s, " << pad_error;
+        }
+    }
+}
+
 TEST(DroneShowClimb, DoesNotComeBackWhenThePlanSinks)
 {
     DroneShowClimb climb;
     climb.start(0, 0.4f, 0.4f);
     climb.set_clear_of_pad();
-    climb.update(1000, 0.2f, 1);
-    climb.update(1500, 0.6f, 1);
+    climb.update(1000, 0.2f, 1, 0);
+    climb.update(1500, 0.6f, 1, 0);
     const float offset = climb.offset_m();
     EXPECT_LT(offset, 0.4f);
-    climb.update(1600, 0.4f, -1);
-    EXPECT_FLOAT_EQ(climb.offset_m(), offset);
-    EXPECT_FLOAT_EQ(climb.offset_rate_ms(), 0);
+    climb.update(1600, 0.4f, -1, 0);
+    // goes on with time only
+    EXPECT_LT(climb.offset_m(), offset);
+    EXPECT_GT(climb.offset_m(), offset - 0.02f);
+    EXPECT_NEAR(climb.offset_rate_ms(), (climb.offset_m() - offset) / 0.1f, 0.01f);
 }
 
 TEST(DroneShowClimb, LargeErrorDoesNotPushDown)

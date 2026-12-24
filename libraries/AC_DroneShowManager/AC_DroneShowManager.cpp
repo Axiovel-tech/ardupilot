@@ -283,6 +283,9 @@ bool AC_DroneShowManager::get_current_guided_mode_command_to_send(
     {
         command.pos.z += alt_remainder_cm;
 
+        const float planned_height_m = command.pos.z * 0.01f;
+        _update_climb(planned_height_m, elapsed);
+
         /*
         counter++;
         if (counter > 4) {
@@ -302,7 +305,8 @@ bool AC_DroneShowManager::get_current_guided_mode_command_to_send(
                     // a zero velocity command instead of bailing out here
                     command.vel.zero();
                 }
-                
+
+                command.vel.z += _climb.offset_rate_ms() * 100.0f;
                 command.vel *= gain;
             }
 
@@ -326,6 +330,7 @@ bool AC_DroneShowManager::get_current_guided_mode_command_to_send(
                 command.acc.zero();
             }
 
+            command.acc.z += _climb.offset_accel_mss() * 100.0f;
             command.acc *= get_acceleration_feedforward_gain();
 
             // Validate before bounding. Constraining a non-finite value would
@@ -422,7 +427,12 @@ bool AC_DroneShowManager::get_current_guided_mode_command_to_send(
             }
         }
 
-        _add_climb_offset(command);
+        if (_climb.is_active()) {
+            command.pos.z += _climb.offset_m() * 100.0f;
+#if HAL_LOGGING_ENABLED
+            write_show_climb_log_message(planned_height_m, command);
+#endif
+        }
 
         // Prevent invalid position information from leaking into the guided
         // mode controller

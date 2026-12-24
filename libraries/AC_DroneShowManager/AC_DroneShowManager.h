@@ -1156,8 +1156,9 @@ private:
     // Reference to the waypoint navigation module so we can query the takeoff parameters
     const AC_WPNav* _wp_nav;
 
-    // Adds the height offset of the climb from the pad to a guided mode command
-    void _add_climb_offset(GuidedModeCommand& command);
+    // Moves the height offset of the climb from the pad on to the given planned
+    // height above the EKF origin and show time
+    void _update_climb(float planned_height_m, float elapsed_sec);
 
     // Returns how much higher than planned the drone stood on its pad. Zero
     // without a common height reference, because the show then starts at the

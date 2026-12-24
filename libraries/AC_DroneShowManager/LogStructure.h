@@ -147,7 +147,7 @@ struct PACKED log_CollectiveRTHTrigger {
 // @Field: VU: Reference velocity, up, with the height offset of a climb from the pad (SHCL)
 // @Field: AN: Reference acceleration, North
 // @Field: AE: Reference acceleration, East
-// @Field: AU: Reference acceleration, up
+// @Field: AU: Reference acceleration, up, with the height offset of a climb from the pad (SHCL)
 // @Field: N: Estimated position, North of the EKF origin
 // @Field: E: Estimated position, East of the EKF origin
 // @Field: U: Estimated position, up from the EKF origin
