@@ -36,7 +36,12 @@ bool AC_DroneShowManager::reload_or_clear_show(bool do_clear)
         }
     }
 
-    return _load_show_file_from_storage();
+    const bool success = _load_show_file_from_storage();
+
+    // Do not let the result for the old show stand until the next check
+    _update_preflight_check_result(/* force = */ true);
+
+    return success;
 }
 
 bool AC_DroneShowManager::reload_show_from_storage()

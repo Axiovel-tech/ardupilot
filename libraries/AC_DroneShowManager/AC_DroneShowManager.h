@@ -1055,7 +1055,12 @@ private:
     DroneShowPadHeightResult _last_reported_pad_height_result;
     uint32_t _pad_height_reported_at_msec;
 
-    // Time between two reports of the same failure of the pad height check.
+    // Whether the present failure was reported; cleared when the check passes
+    bool _pad_height_failure_reported = false;
+
+    // Time between two reports of the same failure of the pad height check while
+    // waiting for the start in show mode. Outside of it, a failure is reported
+    // once, and again when it comes back but not sooner than this.
     // The motors are to start 8 s before the takeoff and the drone gives up 2 s
     // after it, so there is always a report in that time.
     static constexpr uint32_t PAD_HEIGHT_REPORT_INTERVAL_MSEC = 10000;
@@ -1368,6 +1373,10 @@ private:
     // Returns whether the last pad height check allows a takeoff
     bool _is_at_takeoff_height() const;
 
+    // Returns whether the drone stands with its motors off, in any mode, and is
+    // scheduled for a takeoff that is still ahead
+    bool _is_standing_by_for_takeoff();
+
     // Tells the operator why the pad height check refuses the takeoff
     void _report_wrong_pad_height();
 
@@ -1437,7 +1446,8 @@ private:
     // Checks for error conditions that we can detect on the drone such as not
     // being in the designated start position before takeoff. This has to be
     // called regularly, but it is rate-limited to 1 Hz
-    void _update_preflight_check_result(bool force = 0);
+    // report = false does not tell the operator about new failures yet
+    void _update_preflight_check_result(bool force = false, bool report = true);
 
     // Updates the state of the pyro device on the drone. This has to be called
     // regularly at 25 Hz. Takes care of turning off pyro channels after the

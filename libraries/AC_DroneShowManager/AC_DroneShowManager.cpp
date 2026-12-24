@@ -196,8 +196,9 @@ bool AC_DroneShowManager::configure_show_coordinate_system(
     }
 #endif
 
-    // Do not let the result for the old values stand until the next check
-    _update_preflight_check_result(/* force = */ true);
+    // Do not let the result for the old values stand until the next check. Say
+    // nothing yet: an upload configures the show before it reloads the file.
+    _update_preflight_check_result(/* force = */ true, /* report = */ false);
 
     return true;
 }
@@ -946,7 +947,7 @@ bool AC_DroneShowManager::_is_close_to_position(
     return true;
 }
 
-void AC_DroneShowManager::_update_preflight_check_result(bool force)
+void AC_DroneShowManager::_update_preflight_check_result(bool force, bool report)
 {
     static uint32_t last_updated_at = 0;
 
@@ -960,9 +961,20 @@ void AC_DroneShowManager::_update_preflight_check_result(bool force)
     _preflight_check_failures = 0;
     _update_pad_height_check();
 
+    if (_is_at_takeoff_height()) {
+        _pad_height_failure_reported = false;
+    } else if (_stage_in_drone_show_mode == DroneShow_WaitForStartTime || _is_standing_by_for_takeoff()) {
+        /* Drones enter show mode only when the show is authorized
+         * (SHOW_MODE_BOOT 2), so a wrong pad height has to show before that */
+        _preflight_check_failures |= DroneShowPreflightCheck_NotAtTakeoffPosition;
+        if (report) {
+            _report_wrong_pad_height();
+        }
+    }
+
     if (_stage_in_drone_show_mode != DroneShow_WaitForStartTime) {
         /* We are not in the "waiting for start time" stage so we don't perform
-         * any checks */
+         * any other checks */
         return;
     }
 
@@ -976,11 +988,6 @@ void AC_DroneShowManager::_update_preflight_check_result(bool force)
 
     if (_tentative_show_coordinate_system.is_valid() && !_is_at_takeoff_position_xy()) {
         _preflight_check_failures |= DroneShowPreflightCheck_NotAtTakeoffPosition;
-    }
-
-    if (!_is_at_takeoff_height()) {
-        _preflight_check_failures |= DroneShowPreflightCheck_NotAtTakeoffPosition;
-        _report_wrong_pad_height();
     }
 }
 

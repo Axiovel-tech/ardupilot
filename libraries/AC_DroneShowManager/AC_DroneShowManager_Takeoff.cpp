@@ -239,18 +239,32 @@ bool AC_DroneShowManager::_is_at_takeoff_height() const
     );
 }
 
+bool AC_DroneShowManager::_is_standing_by_for_takeoff()
+{
+    // Without a start time the drone may as well be on a table or in storage
+    return (
+        !(AP::motors() && AP::motors()->armed()) &&
+        loaded_show_data_successfully() &&
+        has_scheduled_start_time() &&
+        get_time_until_takeoff_sec() > 0
+    );
+}
+
 void AC_DroneShowManager::_report_wrong_pad_height()
 {
     const uint32_t now = AP_HAL::millis();
     float reference_m;
 
-    if (
-        _pad_height_result == _last_reported_pad_height_result &&
-        now - _pad_height_reported_at_msec < PAD_HEIGHT_REPORT_INTERVAL_MSEC
-    ) {
-        return;
+    if (_pad_height_result == _last_reported_pad_height_result) {
+        if (now - _pad_height_reported_at_msec < PAD_HEIGHT_REPORT_INTERVAL_MSEC) {
+            return;
+        }
+        if (_pad_height_failure_reported && _stage_in_drone_show_mode != DroneShow_WaitForStartTime) {
+            return;
+        }
     }
 
+    _pad_height_failure_reported = true;
     _last_reported_pad_height_result = _pad_height_result;
     _pad_height_reported_at_msec = now;
 
@@ -262,7 +276,12 @@ void AC_DroneShowManager::_report_wrong_pad_height()
         _pad_height_result == DroneShowPadHeightResult::NotMeasured ||
         !_get_height_above_ekf_origin_m(_params.origin_amsl_mm, reference_m)
     ) {
-        gcs().send_text(MAV_SEVERITY_WARNING, "Pad height not measured yet, takeoff refused");
+        // Nothing is measured while the motors run
+        const bool armed = AP::motors() && AP::motors()->armed();
+        gcs().send_text(
+            MAV_SEVERITY_WARNING, "Pad height not measured%s, takeoff refused",
+            armed ? ": disarm to measure" : " yet"
+        );
         return;
     }
 
