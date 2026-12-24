@@ -86,6 +86,8 @@ jobs:
             test.Copter.DroneShowTakeoffTimes \
             test.Copter.DroneShowGdmb \
             test.Copter.DroneShowFollowFromPad \
+            test.Copter.DroneShowPadHeightCheck \
+            test.Copter.DroneShowPadHeightClimb \
             test.Copter.DroneShowShutdownBlackout
 
       - name: Run the show schedule check
