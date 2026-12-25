@@ -17,7 +17,9 @@ void DroneShowRestHeight::add(uint32_t now_ms, float height_m)
 
     _samples[_next] = height_m;
     _next = (_next + 1) % NUM_SAMPLES;
-    _count = MIN(_count + 1, NUM_SAMPLES);
+    if (_count < NUM_SAMPLES) {
+        _count++;
+    }
     _last_sample_at_ms = now_ms;
 }
 
