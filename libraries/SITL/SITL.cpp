@@ -403,7 +403,6 @@ const AP_Param::GroupInfo SIM::var_info2[] = {
     // @Param: GND_BEHAV
     // @DisplayName: Ground behavior
     // @Description: Ground behavior of aircraft (tailsitter, no movement, forward only)
-    // @Values: -1:Default of the frame,0:None,1:No movement,2:Forward only,3:Tailsitter,4:No movement and liftoff at any climb rate
     AP_GROUPINFO("GND_BEHAV",   41, SIM,  gnd_behav, -1),
 
     // @Param: IMU_ORIENT

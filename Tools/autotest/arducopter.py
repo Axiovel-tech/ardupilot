@@ -14293,9 +14293,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "WP_SPD_DN": 4,
             "PSC_D_POS_P": 1.7,
             "PSC_JERK_D": 20,
-            # the default ground model holds the vehicle until it climbs at over 1 m/s, which
-            # makes every takeoff late and then too fast
-            "SIM_GND_BEHAV": 4,
         })
         self.reboot_sitl()
         self.wait_ready_to_arm()
