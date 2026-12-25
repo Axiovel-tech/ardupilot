@@ -85,7 +85,8 @@ Run what covers your change and say in the PR what you ran.
   (reader against the golden vectors, takeoff and landing times), `test_taglog` (tag telemetry frames
   against the contract's vectors, truncated and random frames), `test_sdcard_ota`,
   `test_jitter_correction`, `test_baro_bmp581`, `test_mavlink_receive` and
-  `test_mavlink_frame_reads` (MAVLink receive against byte-by-byte reads).
+  `test_mavlink_frame_reads` (MAVLink receive against byte-by-byte reads),
+  `test_sim_aircraft_ground` (how a simulated aircraft leaves the ground).
 - Autotests (`Tools/autotest/autotest.py build.Copter test.Copter.<name>`):
   `DroneShowTakeoffTimes` (the takeoff time announced for generated `.gdmb`
   shows, one of them flown),
