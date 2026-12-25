@@ -14159,8 +14159,6 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             height_at_handover = at_handover[6] - first[6]
             self.progress("Height error from the pad to 5 s into the performance: at most %.3f m; "
                           "%.2f m above the pad at the handover" % (worst, height_at_handover))
-            # SITL keeps a vehicle on the ground until it moves 1 mm in one step, about
-            # 1.2 m/s: it leaves the pad late and fast, which costs most of this margin
             if worst > 0.25:
                 raise NotAchievedException("Height %.3f m away from the show trajectory during the climb" % worst)
             if height_at_handover < follow_alt - 0.03 or height_at_handover > follow_alt + 0.2:

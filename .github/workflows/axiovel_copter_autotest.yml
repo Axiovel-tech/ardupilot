@@ -107,7 +107,8 @@ jobs:
         shell: bash
         run: |
           for t in test_gdmb test_sdcard_ota test_jitter_correction test_baro_bmp581 \
-                   test_mavlink_receive test_mavlink_frame_reads; do
+                   test_mavlink_receive test_mavlink_frame_reads \
+                   test_sim_aircraft_ground; do
             ./waf --targets tests/$t
             ./build/sitl/tests/$t
           done

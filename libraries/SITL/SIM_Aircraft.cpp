@@ -743,8 +743,9 @@ void Aircraft::update_dynamics(const Vector3f &rot_accel)
     accel_earth += Vector3f(0.0f, 0.0f, GRAVITY_MSS);
 
     // if we're on the ground, then our vertical acceleration is limited
-    // to zero. This effectively adds the force of the ground on the aircraft
-    if (on_ground() && accel_earth.z > 0) {
+    // to zero. This effectively adds the force of the ground on the aircraft.
+    // The ground does not hold up an aircraft that is already moving up
+    if (on_ground() && accel_earth.z > 0 && !is_negative(velocity_ef.z)) {
         accel_earth.z = 0;
     }
 
@@ -779,7 +780,13 @@ void Aircraft::update_dynamics(const Vector3f &rot_accel)
             GCS_SEND_TEXT(MAV_SEVERITY_INFO, "SIM Hit ground at %f m/s", velocity_ef.z);
             last_ground_contact_ms = AP_HAL::millis();
         }
-        position.z = -(ground_level + frame_height - home.alt * 0.01f + ground_height_difference());
+        // an aircraft that is moving up keeps the height it has gained,
+        // otherwise it could only leave the ground by climbing more than
+        // the on_ground() margin within a single step
+        const double ground_z = -(ground_level + frame_height - home.alt * 0.01f + ground_height_difference());
+        if (!is_negative(velocity_ef.z) || position.z > ground_z) {
+            position.z = ground_z;
+        }
 
         // get speed of ground movement (for ship takeoff/landing)
         float yaw_rate = 0;
