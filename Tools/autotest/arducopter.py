@@ -14684,7 +14684,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         try:
             self.drone_show_pad_height_setup()
             self.set_parameters({
-                "SIM_SPEEDUP": 5,  # the abort has to come at the right moment
+                "SIM_SPEEDUP": 5,
                 "SHOW_POST_ACTION": 1,
             })
             self.set_message_rate_hz('SIM_STATE', 50)
@@ -14702,6 +14702,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                     pad = self.assert_receive_message('SIM_STATE').alt
                     start = self.schedule_drone_show(20)
                     self.wait_armed(timeout=30)
+                    # the abort has to come at the right moment, on a busy computer too
+                    self.set_parameter("SIM_SPEEDUP", 1)
                     self.set_rc(3, 1500)  # Loiter holds the height
                     # earlier than SHOW_FOLLOW_ALT, a return to home just lands
                     climb = 0.25 if how == "RTH" else 0.05
@@ -14713,12 +14715,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                         # the plan has climbed for 2 s then
                         self.trigger_drone_show_rth(start, 7)
                     else:
-                        self.delay_sim_time(0.6)  # the mode change itself takes about 0.4 s
+                        self.delay_sim_time(0.9)
                         self.change_mode(how)
+                        self.set_parameter("SIM_SPEEDUP", 5)
                     if how == "LOITER":
                         self.delay_sim_time(8)
                         self.change_mode('LAND')
                     self.wait_disarmed(timeout=60)
+                    self.set_parameter("SIM_SPEEDUP", 5)
                     self.set_rc(3, 1000)
                     self.check_drone_show_abort(name, how)
         finally:
