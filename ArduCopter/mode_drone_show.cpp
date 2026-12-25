@@ -20,11 +20,6 @@
 #define LIFTOFF_DETECT_CLIMB_RATE_MS 0.3f
 #define LIFTOFF_DETECT_HEIGHT_M 0.1f
 
-// The tracking starts at the estimated height of the drone, which may have
-// moved away from the pad height of the show while the motors were idling.
-// The difference fades out over this time, in seconds.
-#define LIFTOFF_OFFSET_FADE_SEC 2.0f
-
 // A drone that follows the show from the pad gives up when its takeoff would
 // start later than this, in seconds, because it has no climb of its own in
 // which to catch up with the show.
@@ -58,8 +53,6 @@ ModeDroneShow::ModeDroneShow(void) : Mode(),
     _liftoff_tracking(false),
     _liftoff_start_pos_u_m(0.0f),
     _liftoff_pad_alt_above_home_cm(0),
-    _liftoff_offset_up_m(0.0f),
-    _liftoff_tracking_started_ms(0),
     _liftoff_target_pos_d_m(0.0f),
     _liftoff_target_vel_d_ms(0.0f),
     _liftoff_target_accel_d_mss(0.0f),
@@ -772,7 +765,10 @@ bool ModeDroneShow::liftoff_update_target()
 {
     AC_DroneShowManager_Copter& show_manager = copter.g2.drone_show_manager;
     AC_DroneShowManager::GuidedModeCommand command;
-    const uint32_t now = AP_HAL::millis();
+
+    if (!_liftoff_tracking) {
+        show_manager.begin_climb_from_pad(pos_control->get_pos_estimate_U_m());
+    }
 
     if (
         !show_manager.get_current_guided_mode_command_to_send(
@@ -784,7 +780,6 @@ bool ModeDroneShow::liftoff_update_target()
         return false;
     }
 
-    // The show manager produces NEU centimetres
     if (!_liftoff_tracking) {
         Location loc;
         int32_t alt_above_home_cm = 0;
@@ -799,44 +794,19 @@ bool ModeDroneShow::liftoff_update_target()
         // The pad is at home, unless the height estimate has risen above home
         // while the motors were idling
         _liftoff_pad_alt_above_home_cm = MAX(alt_above_home_cm, 0);
-        _liftoff_offset_up_m = pos_control->get_pos_estimate_U_m() - command.pos.z * 0.01f;
-        _liftoff_tracking_started_ms = now;
         _liftoff_tracking = true;
         copter.set_land_complete(false);
     }
 
-    float offset_rate_up_ms;
-    const float offset_up_m = liftoff_offset_up_m(offset_rate_up_ms);
-
-    _liftoff_target_pos_d_m = -(command.pos.z * 0.01f + offset_up_m);
-    _liftoff_target_vel_d_ms = -(command.vel.z * 0.01f + offset_rate_up_ms);
+    // The show manager produces NEU centimetres
+    _liftoff_target_pos_d_m = -command.pos.z * 0.01f;
+    _liftoff_target_vel_d_ms = -command.vel.z * 0.01f;
     _liftoff_target_accel_d_mss = -command.acc.z * 0.01f;
-    _liftoff_last_command_ms = now;
+    _liftoff_last_command_ms = AP_HAL::millis();
 
     show_manager.notify_guided_mode_command_sent(command);
 
     return true;
-}
-
-// returns the height above the show trajectory that the drone is asked to fly
-// at after a takeoff from the pad, in meters, and the rate at which that height
-// changes. It starts as the difference between the height estimate and the
-// trajectory when the tracking started, and fades to zero.
-float ModeDroneShow::liftoff_offset_up_m(float& rate_up_ms) const
-{
-    rate_up_ms = 0.0f;
-
-    if (!_following_from_pad || !_liftoff_tracking) {
-        return 0.0f;
-    }
-
-    const float elapsed_sec = (AP_HAL::millis() - _liftoff_tracking_started_ms) * 0.001f;
-    if (elapsed_sec >= LIFTOFF_OFFSET_FADE_SEC) {
-        return 0.0f;
-    }
-
-    rate_up_ms = -_liftoff_offset_up_m / LIFTOFF_OFFSET_FADE_SEC;
-    return _liftoff_offset_up_m * (1.0f - elapsed_sec / LIFTOFF_OFFSET_FADE_SEC);
 }
 
 // returns whether a drone that follows the show from the pad is clear of the
@@ -895,6 +865,8 @@ void ModeDroneShow::takeoff_run()
     }
 
     if (completed) {
+        show_manager.notify_clear_of_pad();
+
         // Choose what the next stage should be. The default stage is "performing",
         // except if we are specifically instructed to start loitering or
         // landing instead (for testing purposes)
@@ -1320,16 +1292,12 @@ bool ModeDroneShow::send_guided_mode_command_during_performance()
             // sent but we don' actually do anything
             if (!show_manager->is_motor_output_disabled()) {
                 // ArduPilot 4.7 guided API takes NED metres; the show manager
-                // still produces NEU centimetres internally. After a takeoff
-                // from the pad, the height offset of the takeoff is still
-                // fading out.
-                float offset_rate_up_ms;
-                const float offset_up_m = liftoff_offset_up_m(offset_rate_up_ms);
+                // still produces NEU centimetres internally.
                 const Vector3p pos_ned_m {
-                    command.pos.x * 0.01, command.pos.y * 0.01, -(command.pos.z * 0.01 + offset_up_m)
+                    command.pos.x * 0.01, command.pos.y * 0.01, -command.pos.z * 0.01
                 };
                 const Vector3f vel_ned_ms {
-                    command.vel.x * 0.01f, command.vel.y * 0.01f, -(command.vel.z * 0.01f + offset_rate_up_ms)
+                    command.vel.x * 0.01f, command.vel.y * 0.01f, -command.vel.z * 0.01f
                 };
                 const Vector3f accel_ned_mss {
                     command.acc.x * 0.01f, command.acc.y * 0.01f, -command.acc.z * 0.01f
