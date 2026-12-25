@@ -244,8 +244,6 @@ bool ModeDroneShow::get_wp(Location& destination) const
     switch (_stage) {
     case DroneShow_Performing:
         return copter.mode_guided.get_wp(destination);
-    case DroneShow_Loiter:
-        return copter.mode_loiter.get_wp(destination);
     case DroneShow_Landing:
         return copter.mode_land.get_wp(destination);
     case DroneShow_RTL:
@@ -288,8 +286,6 @@ float ModeDroneShow::crosstrack_error_m() const
     switch (_stage) {
     case DroneShow_Performing:
         return copter.mode_guided.crosstrack_error_m();
-    case DroneShow_Loiter:
-        return copter.mode_loiter.crosstrack_error_m();
     case DroneShow_Landing:
         return copter.mode_land.crosstrack_error_m();
     case DroneShow_RTL:
@@ -1183,20 +1179,24 @@ bool ModeDroneShow::rtl_completed() const
 
 // starts the phase where we are holding our position indefinitely; this happens
 // when we exited show mode and then entered it again while in the air
+//
+// The hold is GUIDED with no target: it stops the drone and keeps the place and
+// height where it stopped, and reads no stick. The other two candidates do not
+// hold: LOITER takes its climb rate from the throttle stick, which rests at the
+// bottom during shows, and BRAKE limits its position correction to the speed the
+// drone had when it began, so a drone that was already still drifts away.
 void ModeDroneShow::loiter_start()
 {
     _set_stage(DroneShow_Loiter);
 
-    // call regular position hold flight mode initialisation
-    copter.mode_loiter.init(true);
+    copter.mode_guided.init(true);
 }
 
 // performs the phase where we are holding our position indefinitely; this happens
 // when we exited show mode and then entered it again while in the air
 void ModeDroneShow::loiter_run()
 {
-    // call regular position hold flight mode run function
-    copter.mode_loiter.run();
+    copter.mode_guided.run();
 }
 
 // starts the phase where we have landed after a show and we do nothing any more

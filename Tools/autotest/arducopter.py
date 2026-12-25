@@ -14021,6 +14021,346 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.context_pop()
             self.reboot_sitl()
 
+    def fly_on_external_position_only(self, baro=True):
+        '''switch the EKF to external position (VISION_POSITION_ESTIMATE only, no
+        velocity), as AxioLight's UWB tag feeds it, and take off to 2 m in LOITER.
+        baro=False removes the barometer, like the AXIOLIGHT-REVB-NOBARO build.'''
+        self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+        self.wait_ready_to_arm()
+        here = self.assert_receive_message('GLOBAL_POSITION_INT')
+        parameters = {
+            "EK3_SRC1_POSXY": 6,
+            "EK3_SRC1_VELXY": 0,
+            "EK3_SRC1_POSZ": 6,
+            "EK3_SRC1_VELZ": 0,
+            "GPS1_TYPE": 0,
+            "VISO_TYPE": 1,
+            "VISO_POS_M_NSE": 0.12,
+            "SERIAL5_PROTOCOL": 1,
+            "SIM_VICON_TMASK": 1,  # VISION_POSITION_ESTIMATE only, like the tag
+            "LAND_SPD_MS": 0.5,
+            "LAND_ALT_LOW_M": 10,
+        }
+        if not baro:
+            parameters.update({
+                "SIM_BARO_COUNT": 0,
+                "EK3_SRC2_POSZ": 0,
+                "EK3_SRC3_POSZ": 0,
+                "ARMING_SKIPCHK": -1,
+            })
+        self.set_parameters(parameters)
+        self.reboot_sitl()
+        self.mav.mav.system_time_send(int(time.time() * 1000000), 0)
+        self.set_origin(here)
+        self.change_mode('LOITER')
+        if baro:
+            self.wait_ready_to_arm(require_absolute=False, timeout=120)
+        else:
+            # with no barometer the pre-arm sensor bit never sets; ARMING_SKIPCHK
+            # lets it arm once the EKF has its position
+            self.wait_ekf_happy(require_absolute=False, timeout=120)
+            self.delay_sim_time(5)
+        self.arm_vehicle()
+        self.set_rc(3, 1700)
+        self.wait_altitude(1.8, 3, relative=True, timeout=60)
+        self.set_rc(3, 1500)
+        self.delay_sim_time(5)
+
+    def position_loss_report(self):
+        '''measures, from the current onboard log, the last external-position
+        loss: time to LAND, LAND's descent, touchdown and drift (simulator truth)'''
+        dfreader = self.dfreader_for_current_onboard_log()
+        visp, modes, sim, disarm, texts = [], [], [], None, []
+        while True:
+            m = dfreader.recv_match(type=['VISP', 'MODE', 'SIM2', 'ARM', 'MSG'])
+            if m is None:
+                break
+            t = m.TimeUS * 1e-6
+            mtype = m.get_type()
+            if mtype == 'VISP':
+                visp.append(t)
+            elif mtype == 'MODE':
+                modes.append((t, m.Mode))
+            elif mtype == 'SIM2':
+                sim.append((t, m.PN, m.PE, -m.PD))
+            elif mtype == 'ARM' and m.ArmState == 0:
+                disarm = t
+            elif mtype == 'MSG' and not m.Message.startswith('SRC='):
+                texts.append((t, m.Message))
+        lands = [t for (t, mode) in modes if mode == 9]
+        if not lands:
+            raise NotAchievedException("no LAND in the log; modes %s" % str(modes))
+        t_land = lands[-1]
+        before = [t for t in visp if t < t_land]
+        t_last_fix = before[-1]
+        at_loss = min(sim, key=lambda r: abs(r[0] - t_last_fix))
+        after = [r for r in sim if t_land <= r[0] <= (disarm or 1e9)]
+        h0 = at_loss[3]
+        # descent starts when the truth height is 5 cm below where LAND began
+        h_land = min(after, key=lambda r: abs(r[0] - t_land))[3]
+        started = [r for r in after if r[3] < h_land - 0.05]
+        t_descent = started[0][0] if started else None
+        ground = min(r[3] for r in after)
+        touchdown = [r for r in after if r[3] < ground + 0.03]
+        t_touch = touchdown[0][0] if touchdown else None
+        rate = None
+        if t_descent is not None and t_touch is not None and t_touch > t_descent:
+            mid = [r for r in after if t_descent + 0.5 <= r[0] <= t_touch - 0.3]
+            if len(mid) > 1:
+                rate = (mid[0][3] - mid[-1][3]) / (mid[-1][0] - mid[0][0])
+        drift = max(math.hypot(r[1] - at_loss[1], r[2] - at_loss[2]) for r in sim if r[0] >= t_last_fix and r[0] <= (disarm or 1e9))
+        report = {
+            "height_at_loss": h0,
+            "loss_to_land": t_land - t_last_fix,
+            "land_to_descent": None if t_descent is None else t_descent - t_land,
+            "descent_rate": rate,
+            "loss_to_touchdown": None if t_touch is None else t_touch - t_last_fix,
+            "touchdown_to_disarm": None if (t_touch is None or disarm is None) else disarm - t_touch,
+            "max_drift": drift,
+            "texts": [(round(t - t_last_fix, 2), text) for (t, text) in texts if t >= t_last_fix - 1],
+        }
+        self.progress("position loss report: %s" % str(report))
+        return report
+
+    def PositionLossLands(self):
+        '''SHOW_POSLOSS_MS: a drone holding in GUIDED lands at once when the external position stops'''
+        self.context_push()
+        self.set_parameter("SHOW_POSLOSS_MS", 1000)
+        self.fly_on_external_position_only(baro=False)
+        try:
+            self.change_mode('GUIDED')
+            self.set_rc(3, 990)  # the stick rests at the bottom during shows
+            self.delay_sim_time(3)
+            self.set_parameter("SIM_VICON_FAIL", 1)
+            self.wait_mode('LAND', timeout=5)
+            self.wait_disarmed(timeout=60)
+            report = self.position_loss_report()
+            if not 0.9 <= report["loss_to_land"] <= 1.4:
+                raise NotAchievedException("LAND %.2f s after the last fix, expected about 1.0 s" %
+                                           report["loss_to_land"])
+            if report["land_to_descent"] is None or report["land_to_descent"] > 1.5:
+                raise NotAchievedException("LAND paused before descending: %s" % str(report["land_to_descent"]))
+        finally:
+            self.set_parameter("SIM_VICON_FAIL", 0)
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def PositionLossEkfFailsafeOnly(self):
+        '''reference for PositionLossLands: with SHOW_POSLOSS_MS 0 only the EKF failsafe lands'''
+        self.context_push()
+        self.set_parameter("SHOW_POSLOSS_MS", 0)
+        self.fly_on_external_position_only(baro=False)
+        try:
+            self.change_mode('GUIDED')
+            self.set_rc(3, 990)
+            self.delay_sim_time(3)
+            self.set_parameter("SIM_VICON_FAIL", 1)
+            self.wait_mode('LAND', timeout=30)
+            self.wait_disarmed(timeout=90)
+            self.position_loss_report()
+        finally:
+            self.set_parameter("SIM_VICON_FAIL", 0)
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def PositionRejectedLands(self):
+        '''SHOW_POSLOSS_MS: a drone lands when the EKF keeps rejecting the external position'''
+        self.context_push()
+        self.set_parameter("SHOW_POSLOSS_MS", 1000)
+        self.fly_on_external_position_only(baro=False)
+        try:
+            self.change_mode('GUIDED')
+            self.set_rc(3, 990)
+            self.delay_sim_time(3)
+            self.set_parameter("SIM_VICON_GLIT_X", 5)  # fixes keep arriving, 5 m off
+            self.wait_mode('LAND', timeout=6)
+            self.wait_statustext("Position rejected", timeout=2)
+            self.wait_disarmed(timeout=60)
+        finally:
+            self.set_parameter("SIM_VICON_GLIT_X", 0)
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def PositionRejectedLandsWhileMoving(self):
+        '''SHOW_POSLOSS_MS: a moving drone whose position is rejected brakes before it lands level'''
+        self.context_push()
+        self.set_parameters({
+            "SHOW_POSLOSS_MS": 1000,
+            "LAND_REPOSITION": 0,  # the pitch stick stays forward through the landing
+        })
+        self.fly_on_external_position_only(baro=False)
+        try:
+            self.set_rc(2, 1300)  # LOITER flies forward
+            self.wait_groundspeed(1.5, 10, timeout=30)
+            self.context_collect('STATUSTEXT')
+            self.set_parameter("SIM_VICON_GLIT_X", 5)  # fixes keep arriving, 5 m off
+            self.wait_mode('LAND', timeout=6)
+            speed = self.assert_receive_message('VFR_HUD').groundspeed
+            self.wait_statustext("Position rejected", timeout=2, check_context=True)
+            self.wait_disarmed(timeout=60)
+            report = self.position_loss_report()
+            self.progress("rejected while moving at %.1f m/s: travelled %.2f m after LAND" %
+                          (speed, report["max_drift"]))
+            # measured with the generic SITL quad from about 2.7 m/s: 3.7 m with
+            # the braking phase, 8.0 m (still at 1 m/s on touchdown) without it
+            if report["max_drift"] > 5.0:
+                raise NotAchievedException("travelled %.2f m after LAND: did not brake" % report["max_drift"])
+        finally:
+            self.set_parameter("SIM_VICON_GLIT_X", 0)
+            self.set_rc(2, 1500)
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def DroneShowLoiterStageIgnoresThrottle(self):
+        '''SHOW's loiter stage (mode 127 re-entered in the air) holds height with the throttle stick at the bottom'''
+        self.context_push()
+        self.fly_on_external_position_only(baro=False)
+        try:
+            self.change_mode(self.DRONE_SHOW_MODE)
+            self.set_rc(3, 990)
+            h0 = self.get_altitude(relative=True)
+            self.delay_sim_time(10)
+            h1 = self.get_altitude(relative=True)
+            self.progress("SHOW loiter stage: %.2f m -> %.2f m in 10 s with the throttle at 990" % (h0, h1))
+            if abs(h1 - h0) > 0.2:
+                raise NotAchievedException("height changed by %.2f m in the SHOW loiter stage" % (h1 - h0))
+            self.change_mode('LAND')
+            self.wait_disarmed(timeout=60)
+        finally:
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def DroneShowHoverHoldsPlace(self):
+        '''SHOW's loiter stage, entered from a standstill, keeps its place in a steady wind and returns after a shove'''
+        self.context_push()
+        self.fly_on_external_position_only(baro=False)
+        try:
+            self.set_parameters({
+                "SIM_WIND_DIR": 0,
+                "SIM_SHOVE_X": 0,
+                "SIM_SHOVE_Y": 8,
+                "SIM_SHOVE_Z": 0,
+            })
+            self.delay_sim_time(10)
+            self.change_mode(self.DRONE_SHOW_MODE)
+            self.set_rc(3, 990)
+            self.delay_sim_time(3)
+            t_wind = self.get_sim_time()
+            self.set_parameter("SIM_WIND_SPD", 5)
+            self.delay_sim_time(30)
+            t_calm = self.get_sim_time()
+            self.set_parameter("SIM_WIND_SPD", 0)
+            self.delay_sim_time(10)
+            t_shove = self.get_sim_time()
+            try:
+                self.set_parameter("SIM_SHOVE_TIME", 400)
+            except ValueError:
+                # the shove resets this to zero
+                pass
+            self.delay_sim_time(15)
+            t_end = self.get_sim_time()
+            self.change_mode('LAND')
+            self.wait_disarmed(timeout=60)
+
+            # simulator truth, from the onboard log
+            dfreader = self.dfreader_for_current_onboard_log()
+            track = []
+            while True:
+                m = dfreader.recv_match(type='SIM2')
+                if m is None:
+                    break
+                track.append((m.TimeUS * 1e-6, m.PN, m.PE))
+            place = min(track, key=lambda r: abs(r[0] - t_wind))
+
+            def away(t0, t1):
+                '''distances from the place of the hold between two times'''
+                return [math.hypot(r[1] - place[1], r[2] - place[2]) for r in track if t0 <= r[0] <= t1]
+
+            wind = max(away(t_calm - 5, t_calm))
+            shoved = max(away(t_shove, t_end))
+            back = max(away(t_end - 2, t_end))
+            self.progress("SHOW hover: %.2f m off at the end of 30 s of wind; shoved %.2f m, %.2f m off afterwards" %
+                          (wind, shoved, back))
+            if shoved < 0.5:
+                raise NotAchievedException("the shove moved the drone only %.2f m" % shoved)
+            if wind > 0.15:
+                raise NotAchievedException("the SHOW hover drifted %.2f m in the wind" % wind)
+            if back > 0.15:
+                raise NotAchievedException("the SHOW hover stayed %.2f m off after a shove" % back)
+        finally:
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def TransmitterLossKeepsHolding(self):
+        '''FS_THR_ENABLE 3 with FS_OPTIONS 20: a drone holding in GUIDED or in SHOW's loiter stage keeps its place without a transmitter'''
+        self.context_push()
+        self.set_parameters({
+            "FS_THR_ENABLE": 3,
+            "FS_OPTIONS": 20,
+        })
+        self.fly_on_external_position_only(baro=False)
+        try:
+            for mode in 'GUIDED', self.DRONE_SHOW_MODE:
+                self.start_subtest("Transmitter lost in %s" % str(mode))
+                self.change_mode(mode)
+                self.delay_sim_time(5)
+                custom_mode = self.assert_receive_message('HEARTBEAT').custom_mode
+                place = self.sim_location()
+                height = self.assert_receive_message('LOCAL_POSITION_NED').z
+                self.context_push()
+                self.context_collect('STATUSTEXT')
+                self.set_parameter("SIM_RC_FAIL", 1)
+                self.wait_statustext("Radio Failsafe", check_context=True, timeout=10)
+                self.context_pop()
+                self.delay_sim_time(10)
+                self.set_parameter("SIM_RC_FAIL", 0)
+                self.delay_sim_time(5)
+                if self.assert_receive_message('HEARTBEAT').custom_mode != custom_mode:
+                    raise NotAchievedException("Left %s when the transmitter was lost" % str(mode))
+                moved = self.get_distance_accurate(place, self.sim_location())
+                sunk = self.assert_receive_message('LOCAL_POSITION_NED').z - height
+                self.progress("SHOW hover: transmitter lost in %s: moved %.2f m, sank %.2f m" % (str(mode), moved, sunk))
+                if moved > 0.15 or abs(sunk) > 0.15:
+                    raise NotAchievedException("Moved %.2f m, sank %.2f m" % (moved, sunk))
+            self.change_mode('LAND')
+            self.wait_disarmed(timeout=60)
+        finally:
+            self.set_parameter("SIM_RC_FAIL", 0)
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
+    def BatteryCriticalLandsInShow(self):
+        '''BATT_FS_CRT_ACT 1: a critical battery lands a drone in SHOW mode (loiter stage)'''
+        self.context_push()
+        self.set_parameters({
+            "BATT_FS_LOW_ACT": 0,
+            "BATT_FS_CRT_ACT": 1,
+            "BATT_LOW_TIMER": 10,
+        })
+        self.fly_on_external_position_only(baro=False)
+        try:
+            self.change_mode(self.DRONE_SHOW_MODE)
+            self.set_rc(3, 990)
+            self.delay_sim_time(2)
+            volts = self.assert_receive_message('SYS_STATUS').voltage_battery * 0.001
+            t0 = self.get_sim_time()
+            self.set_parameter("BATT_CRT_VOLT", volts + 1)
+            self.wait_mode('LAND', timeout=20)
+            self.progress("battery critical: LAND %.1f s after BATT_CRT_VOLT went above %.2f V" %
+                          (self.get_sim_time() - t0, volts))
+            self.wait_disarmed(timeout=60)
+        finally:
+            self.disarm_vehicle(force=True)
+            self.context_pop()
+            self.reboot_sitl()
+
     def drone_show_liftoff_report(self):
         '''returns measurements of the last takeoff in the current onboard log:
         stage times, and the show reference against the estimate and the truth'''
@@ -14492,6 +14832,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.DroneShowGdmb,
              self.DroneShowFollowFromPad,
              self.DroneShowShutdownBlackout,
+             self.PositionLossLands,
+             self.PositionLossEkfFailsafeOnly,
+             self.PositionRejectedLands,
+             self.PositionRejectedLandsWhileMoving,
+             self.DroneShowLoiterStageIgnoresThrottle,
+             self.DroneShowHoverHoldsPlace,
+             self.TransmitterLossKeepsHolding,
+             self.BatteryCriticalLandsInShow,
         ])
         return ret
 

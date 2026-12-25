@@ -384,6 +384,10 @@ public:
     // Returns the altitude to take off to above the current position of the drone, in centimeters
     int32_t get_takeoff_altitude_cm() const { return _params.takeoff_altitude_m * 100.0f; }
 
+    // Returns the time without an accepted external position after which a
+    // flying drone lands, in milliseconds; zero when the check is disabled
+    uint32_t get_position_loss_timeout_ms() const { return MAX(0, _params.position_loss_timeout_ms.get()); }
+
     // Returns the takeoff speed in meters per second
     float get_takeoff_speed_m_sec() const;
 
@@ -841,6 +845,10 @@ private:
 
         // Maximum allowed ESC error rate percentage, -1 when disabled
         AP_Int8 max_esc_error_rate_pcnt;
+
+        // Time without an accepted external position after which a flying
+        // drone lands, in milliseconds; zero when disabled
+        AP_Int16 position_loss_timeout_ms;
     } _params;
 
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL

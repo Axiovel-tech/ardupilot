@@ -177,6 +177,15 @@ bool AP_VisualOdom::healthy() const
     return _driver->healthy();
 }
 
+// system time in milliseconds of the last data received from the sensor
+uint32_t AP_VisualOdom::last_update_ms() const
+{
+    if (!enabled() || _driver == nullptr) {
+        return 0;
+    }
+    return _driver->last_update_ms();
+}
+
 // return quality as a measure from 0 ~ 100
 // -1 means failed, 0 means unknown, 1 is worst, 100 is best
 int8_t AP_VisualOdom::quality() const

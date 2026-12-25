@@ -30,6 +30,9 @@ public:
     // return true if sensor is basically healthy (we are receiving data)
     bool healthy() const;
 
+    // system time in milliseconds of the last data received from the sensor
+    uint32_t last_update_ms() const { return _last_update_ms; }
+
     // return quality as a measure from -1 ~ 100
     // -1 means failed, 0 means unknown, 1 is worst, 100 is best
     int8_t quality() const { return _quality; }

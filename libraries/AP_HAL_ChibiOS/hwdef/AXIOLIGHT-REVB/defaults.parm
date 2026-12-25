@@ -222,10 +222,15 @@ RTL_ALT_FINAL_M,0
 RTL_ALT_TYPE,0
 RTL_CLIMB_MIN_M,0
 RTL_LOIT_TIME,3000
-RTL_SPEED_MS,0
+# An operator RTH flies straight to the pad through the formation: keep it slow
+RTL_SPEED_MS,1.0
 LAND_ALT_LOW_M,10
 LAND_REPOSITION,1
 LAND_SPD_MS,0.5
+# A fence breach lands in place instead of a straight-line RTL to the pad.
+# Note: a show upload from Control writes FENCE_ACTION from the show's
+# geofence action, which then overrides this value.
+FENCE_ACTION,2
 
 # Battery voltage monitor and warnings
 BATT_MONITOR,3
@@ -238,7 +243,8 @@ BATT_LOW_VOLT,7.2
 BATT_CRT_VOLT,7.0
 BATT_LOW_TIMER,10
 BATT_FS_LOW_ACT,0
-BATT_FS_CRT_ACT,0
+# Critical (BATT_CRT_VOLT for BATT_LOW_TIMER s): land in place
+BATT_FS_CRT_ACT,1
 
 # RC controller mapping, modes, and auxiliary switches
 RC_OPTIONS,32
@@ -285,18 +291,27 @@ RC10_MIN,999
 RC10_MAX,2000
 RC10_TRIM,1499
 RC11_OPTION,16
-FLTMODE1,0
-FLTMODE2,0
-FLTMODE3,0
+# Mode switch: 6 = SHOW, 4 = LOITER (the manual position), every other
+# position lands in place. STABILIZE is left out: with the throttle stick at
+# the bottom, as it rests during shows, it idles the motors in the air.
+FLTMODE1,9
+FLTMODE2,9
+FLTMODE3,9
 FLTMODE4,5
-FLTMODE5,0
+FLTMODE5,9
 FLTMODE6,127
 FLTMODE_CH,6
-FS_THR_ENABLE,1
-FS_THR_VALUE,975
+# RC loss: a show continues (FS_OPTIONS bit 2, SHOW counts as guided); in any
+# other mode the drone lands in place (3) instead of a fleet-wide RTL.
+# Throttle failsafe below 950 us: the stick rests at 988-992 us.
+FS_THR_ENABLE,3
+FS_THR_VALUE,950
+FS_OPTIONS,20
 THR_DZ,100
 PILOT_ACC_Z,2.5
-PILOT_SPD_DN,0
+# Pilot descent rate for LOITER and the other stick-driven modes: a throttle
+# stick left at the bottom comes down slowly instead of at PILOT_SPD_UP
+PILOT_SPD_DN,0.5
 PILOT_SPD_UP,2.5
 PILOT_TKO_ALT_M,1.5
 PILOT_Y_RATE,202.5
