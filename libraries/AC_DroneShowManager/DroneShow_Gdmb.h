@@ -210,6 +210,13 @@ bool gdmb_show_get_event(const gdmb_show_t* show, uint32_t index, gdmb_event_t* 
 gdmb_error_t gdmb_show_landing_time(const gdmb_show_t* show, gdmb_real_t xy_threshold_m,
     gdmb_real_t preferred_descent_m, uint32_t step_us, uint32_t* landing_us);
 
+/* Show time at which the curve first is height_m above its start position, less
+ * 1 mm. Found by a change of side between samples step_us apart, so it cannot
+ * miss a climb that lasts longer than a step. GDMB_E_INVALID if the curve never
+ * gets that high. */
+gdmb_error_t gdmb_show_climb_time(const gdmb_show_t* show, gdmb_real_t height_m,
+    uint32_t step_us, uint32_t* climb_us);
+
 /* True if some FLAT segment of the timeline has sigma = -1 */
 bool gdmb_show_has_inverted_flat(const gdmb_show_t* show);
 
