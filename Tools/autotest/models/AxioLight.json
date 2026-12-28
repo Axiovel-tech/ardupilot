@@ -1,29 +1,31 @@
-# AxioLight REVB: bare, Gemfan two-blade, 2S 550 mAh battery.
-# Measured on the fleet's flight logs (drones 10, 16, 17, 19 on 2026-11-26), unless marked as assumed or
+# AxioLight standard drone: Rev C, prop guards, diffusor, Gemfan two-blade.
+# The baseline: the drone the fleet is built as since 2026-12. The other AxioLight files are earlier builds.
+# 2S 550 mAh battery.
+# Measured on the fleet's flight logs (AL-020, six Carousels on 2026-12-22 and 2026-12-23), unless marked as assumed or
 # estimated. The measurements and the comparison of simulated and real flights are in
 # axio-fleet, investigations/2026-12-15-sitl-physics-match. Written by its
 # analysis/tools/make_models.py: change the numbers there, not here.
 # Use as --model bfxrev:@ROMFS/models/AxioLight.json, with AxioLight.parm for the sensor noise.
 {
-    # measured
-    "mass": 0.097,
+    # summed from the parts: 111.7 g for the guarded Rev B drone (AxioLight-Guard.json), + 2.3 g diffusor with screws and spacers, + 1.2 g for the taller UWB module's board and LEDs. The Rev C board is taken as heavy as Rev B
+    "mass": 0.115,
     "diagonal_size": 0.0527,
-    # estimated from the parts, not measured: the logs only show it is not much lower
-    "moment_inertia": [45e-6, 45e-6, 80e-6],
+    # AxioLight-Guard.json's, plus the diffusor and the taller UWB module (5e-6 roll and pitch, estimated from their shapes)
+    "moment_inertia": [90e-6, 91e-6, 154e-6],
     "num_motors": 4,
 
-    # motor axes 74.5 mm apart on all four sides; their centre is 1.3 mm ahead of
+    # motor axes 74.5 mm apart on all four sides; their centre is 1.5 mm ahead of
     # the centre of gravity, which is the pitch trim this build flies with
-    "motor1_position": [-0.03598,  0.03725, 0.0],
-    "motor2_position": [ 0.03852,  0.03725, 0.0],
-    "motor3_position": [-0.03598, -0.03725, 0.0],
-    "motor4_position": [ 0.03852, -0.03725, 0.0],
+    "motor1_position": [-0.03578,  0.03725, 0.0],
+    "motor2_position": [ 0.03872,  0.03725, 0.0],
+    "motor3_position": [-0.03578, -0.03725, 0.0],
+    "motor4_position": [ 0.03872, -0.03725, 0.0],
 
-    # hover at 20,799 RPM. Rotor speed follows the motor command as
-    # 37,541 x command^0.72 x V / 8.4, which propExpo 0 with spin_min 0.15
+    # hover at 22,350 RPM. Rotor speed follows the motor command as
+    # 39,191 x command^0.72 x V / 8.4, which propExpo 0 with spin_min 0.15
     # reproduces within 1 % between commands of 0.4 and 0.66 (5 % low at 0.3); above
     # 0.66 the fleet's flights have no data
-    "hoverThrOut": 0.363,
+    "hoverThrOut": 0.386,
     "propExpo": 0.0,
     "pwmMin": 1000,
     "pwmMax": 2000,
@@ -36,25 +38,25 @@
     # (measured on the bare Gemfan build). Torque per thrust and rotor inertia are
     # estimated (blade-element model, parts)
     "motorTimeConstant": 0.033,
-    "motorMaxRPM": 34520,
+    "motorMaxRPM": 36000,
     "rotorTorquePerThrust": 0.0056,
     "rotorInertia": 1.8e-7,
 
-    # drag grows with speed, not its square: 0.21 m/s^2 per m/s forward, 0.37
-    # sideways, 0.35 vertical, and it tilts the frame back as if acting 63 mm above
+    # drag grows with speed, not its square: 0.35 m/s^2 per m/s forward, 0.47
+    # sideways, 0.38 vertical, and it tilts the frame back as if acting 52 mm above
     # the centre of gravity. The momentum drag is off, this replaces it
     "mdrag_coef": 0.0,
     "refSpd": 10.0,
     "refAngle": 3.7,
     "refAlt": 0,
     "refTempC": 20,
-    "linearDrag": [0.0208, 0.0364, 0.0341],
-    "linearDragPosition": [0.0, 0.0, -0.063],
+    "linearDrag": [0.0407, 0.0545, 0.0440],
+    "linearDragPosition": [0.0, 0.0, -0.052],
 
     # the hover current is assumed (no current sensor); resistance and capacity are
     # set to give the logged sag at takeoff and the logged voltage slope in flight
     "refVoltage": 7.5,
-    "refCurrent": 2.3,
+    "refCurrent": 2.9,
     "refBatRes": 0.08,
     "maxVoltage": 8.4,
     "battCapacityAh": 0.55

@@ -13932,8 +13932,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
     def AxioLightFrameModels(self):
         '''the AxioLight frame models hover and drag as their frame files state'''
-        # the guarded build the shows fly, and the bare frame
-        for name in "AxioLight-Guard", "AxioLight":
+        # the standard drone, and the bare frame
+        for name in "AxioLight", "AxioLight-Bare":
             self.axiolight_frame_model_check(name)
 
     def axiolight_frame_model_check(self, name):

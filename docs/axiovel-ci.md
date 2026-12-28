@@ -29,10 +29,10 @@ coordinated change with AxioStack.
   does not show how smoothly a real drone leaves the pad. Not run:
   `DroneShowTakeoffPadSink`, the show-slot and schedule scripts, and the
   `.gdmb` SITL comparison.
-- The AxioLight frame models through `AxioLightFrameModels` only: the guarded
+- The AxioLight frame models through `AxioLightFrameModels` only: the standard
   and the bare model hover at the rotor speed and fly with the forward and
   sideways drag their frame files state. Not checked: the rotor speed lag,
-  the rotor torque, the tilt-back moment, the other four frame files, and
+  the rotor torque, the tilt-back moment, the other five frame files, and
   how close any of it is to the real drones (axio-fleet
   `investigations/2026-12-15-sitl-physics-match`).
 - No other Axiovel autotest (`ExtNavClockReset`, `VirtualCompass*`), and no
