@@ -24,7 +24,7 @@ Discord guidance does not. `AVCopter-4.6` is no longer supported
 |---|---|---|
 | Show slot `/axio/show.bin`: one file, `.gdmb` or `.skyb` by magic, CRC required, `SHOW_SLOT_VER` = 1 | `libraries/AC_DroneShowManager/AC_DroneShowManager_Loader.cpp` | `gdm-format.md` §9, `show-artifacts.md` |
 | `.gdmb` reader and SHOW-mode executor with acceleration feed-forward (`SHOW_CTRL_MODE` bits, `SHOW_ACC_FF_GAIN`, `SHOW_ACC_FF_MAX`) | `DroneShow_Gdmb.c` (plain C, no ArduPilot dependency), `AC_DroneShowManager_Gdmb.cpp`, `ArduCopter/mode_drone_show.cpp` | `gdm-format.md`; AxioStack ADR 0002 |
-| Show takeoff that follows the show trajectory from the pad (`SHOW_FOLLOW_ALT` above 0; 0, the default, keeps the Skybrush takeoff to `SHOW_TAKEOFF_ALT`) | `ArduCopter/mode_drone_show.cpp` (`liftoff_*`), `AC_DroneShowManager_Loader.cpp` | the `SHOW_FOLLOW_ALT` description |
+| Show takeoff that follows the show trajectory from the pad (`SHOW_FOLLOW_ALT` above 0; 0, the firmware default, keeps the Skybrush takeoff to `SHOW_TAKEOFF_ALT`; the AXIOLIGHT-REVB defaults set 0.2) | `ArduCopter/mode_drone_show.cpp` (`liftoff_*`), `AC_DroneShowManager_Loader.cpp` | the `SHOW_FOLLOW_ALT` description |
 | Show start on the UWB cluster clock, `SHOW_SYNC_MODE` 2 (`AXIO_SHOW_CLOCK`, `AXIO_SHOW_SCHEDULE`, the status echo) | `AC_DroneShowManager_Timing.cpp`, `DroneShow_CustomPackets.h` | `show-timing.md` |
 | RC show-start switch sampled at the RC loop rate | `RC_Channels::read_aux_show_start()`, `ArduCopter/Copter.cpp` | the code comment |
 | Second LED output (`SHOW_LED1_*`), RGBW/GRBW strips, LED blackout before the tag cuts power (`MAV_CMD_USER_2`, param1 = 2) | `AC_DroneShowManager_Lights.cpp`, `DroneShowLED_NeoPixel_RGBW.cpp`, `AC_DroneShowManager_Commands.cpp` | |
