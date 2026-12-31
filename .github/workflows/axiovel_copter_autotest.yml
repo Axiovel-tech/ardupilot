@@ -2,6 +2,14 @@ name: Axiovel Copter autotest
 
 on:
   workflow_dispatch:
+    inputs:
+      tier:
+        description: "nightly: the simulator tests, with the ones too long for a pull request"
+        type: choice
+        options:
+          - pull-request
+          - nightly
+        default: pull-request
   pull_request:
     types:
       - opened
@@ -71,6 +79,10 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           PATH="/github/home/.local/bin:$PATH"
+          nightly_tests=()
+          if [ "${{ inputs.tier }}" = nightly ]; then
+            nightly_tests+=(test.Copter.DroneShowPadHeightEstimateJumps)
+          fi
           Tools/autotest/autotest.py \
             --show-test-timings \
             --junit \
@@ -89,7 +101,8 @@ jobs:
             test.Copter.DroneShowPadHeightCheck \
             test.Copter.DroneShowPadHeightClimb \
             test.Copter.DroneShowPadHeightAbort \
-            test.Copter.DroneShowShutdownBlackout
+            test.Copter.DroneShowShutdownBlackout \
+            "${nightly_tests[@]}"
 
       - name: Run the show schedule check
         shell: bash
@@ -129,7 +142,7 @@ jobs:
 
   axiolight-build:
     name: AxioLight Copter build (${{ matrix.board }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: inputs.tier != 'nightly' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, Linux, X64, axio-sitl]
     timeout-minutes: 90
     container:

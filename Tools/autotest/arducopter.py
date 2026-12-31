@@ -14306,7 +14306,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
     def configure_drone_show_origin(self, amsl_m, pad_offset_m=0, north_m=0):
         '''sets the show origin north_m from the vehicle, the height reference (None: none) and the
         common height offset of the pads, with the command that the ground uses'''
-        here = self.assert_receive_message('GLOBAL_POSITION_INT')
+        here = self.assert_receive_message('GLOBAL_POSITION_INT', timeout=5)
         origin = self.offset_location_ne(mavutil.location(here.lat * 1e-7, here.lon * 1e-7, 0, 0), north_m, 0)
         self.run_cmd_int(
             mavutil.mavlink.MAV_CMD_USER_2,
@@ -14320,7 +14320,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
     def resting_amsl(self):
         '''height estimate of the vehicle on the ground'''
-        heights = [self.assert_receive_message('GLOBAL_POSITION_INT').alt * 1e-3 for _ in range(10)]
+        heights = [self.assert_receive_message('GLOBAL_POSITION_INT', timeout=5).alt * 1e-3 for _ in range(10)]
         return sum(heights) / len(heights)
 
     def prepare_drone_show_on_pad(self, pad_m, above_plan_m, pad_offset_m=0, **kwargs):
@@ -14330,9 +14330,10 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.load_drone_show_climb(pad_m, **kwargs)
         self.configure_drone_show_origin(self.resting_amsl() - pad_m - above_plan_m, pad_offset_m)
 
-    def drone_show_climb_measurements(self, name):
+    def drone_show_climb_measurements(self, name, rest_error=0):
         '''measures the climb of the last show in the onboard log against the truth of the simulator,
-        with heights above the height reference of the show, and writes it to a CSV file'''
+        with heights above the height reference of the show, and writes it to a CSV file.
+        rest_error: how much too high the height estimate was on the pad'''
         report = self.drone_show_liftoff_report()
         if report["t_performing"] is None:
             raise NotAchievedException("Unexpected stages after takeoff: %s" % str(report["stages_after_takeoff"]))
@@ -14343,6 +14344,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         else:
             # without a reference, the show counts from home
             rest_amsl = zero_amsl = report["home_alt"]
+        rest_amsl -= rest_error
         zero_u = zero_amsl - report["ekf_origin_alt"]
         sim_times = [t for (t, h) in sim]
         sim_ground = [h for (t, h) in sim if t < report["t_takeoff"]][-1]
@@ -14394,6 +14396,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "lowest_above_pad": min(row[3] for row in rows[clear:]) - rows[0][3],
             "offset_gone": offsets[-1] if offsets else 0,
             "top": rows[-1][3],
+            # where the drone starts to follow the show sideways
+            "handoff_above_pad": true_height(report["t_performing"]) - rows[0][3],
         }
         self.progress("MEASURED %s: %s" % (name, json.dumps({k: round(v, 3) for k, v in result.items()})))
         return result
@@ -14662,6 +14666,112 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         finally:
             self.context_pop()
             self.disarm_vehicle(force=True)
+            os.remove(os.path.join("axio", "show.bin"))
+            self.reboot_sitl()
+
+    def DroneShowPadHeightEstimateJumps(self):
+        '''the height estimate changes while a drone that follows the show from its pad is near the floor'''
+        # Heights above the pad are the truth of the simulator. An error is how much too high the
+        # drone believes to be: a function of the height and of the time since it left the pad.
+        size = 0.25
+
+        def below(height, error):
+            return lambda h, t: error if h < height else 0
+
+        def fading(height, error):
+            return lambda h, t: error * min(max(1 - h / height, 0), 1)
+
+        def spike(start_s, error, duration_s=0.5):
+            return lambda h, t: error if start_s <= t < start_s + duration_s else 0
+
+        def from_liftoff(error):
+            return lambda h, t: error if t >= 0 else 0
+
+        def step(error):
+            return lambda h, t: error
+
+        # (name, error on the pad before the start, error from the start of the motors on)
+        cases = [("no-error", 0, step(0))]
+        for sign, word in (1, "high"), (-1, "low"):
+            error = sign * size
+            cases += [
+                # the pad is below the lowest anchors, and the drone climbs out of there
+                ("reads-%s-below-0.3m" % word, error, below(0.3, error)),
+                ("reads-%s-fading-to-0.6m" % word, error, fading(0.6, error)),
+                # right at rest, wrong once the motors run
+                ("jumps-%s-on-the-pad" % word, 0, step(error)),
+                ("jumps-%s-until-0.5m" % word, 0, below(0.5, error)),
+                # while the drone compares its height with that of the pad, to start moving sideways
+                ("jumps-%s-at-liftoff" % word, 0, from_liftoff(error)),
+                ("spike-%s-at-liftoff" % word, 0, spike(0, error)),
+                ("spike-%s-after-1s" % word, 0, spike(1, error)),
+            ]
+        failures = []
+
+        self.context_push()
+        try:
+            self.drone_show_pad_height_setup()
+            self.set_parameters({
+                # how the AXIOLIGHT-REVB defaults weigh the height of the external position
+                "EK3_ALT_M_NSE": 2,
+                "EK3_VELD_M_NSE": 0.5,
+                "VISO_POS_M_NSE": 0.12,
+                "VISO_ALT_M_NSE": 0.23,
+                "SHOW_TKOFF_ERR_Z": 0.35,
+                "SHOW_TAKEOFF_ERR": 0.25,
+            })
+            self.set_message_rate_hz('SIM_STATE', 50)
+            self.load_drone_show_climb(0.5)
+
+            for name, rest_error, error_at in cases:
+                self.start_subtest(name)
+                self.change_mode('STABILIZE')
+                self.set_parameter("SIM_VICON_GLIT_Z", 0)
+                self.delay_sim_time(10)
+                # beside its pad, so that it has to move sideways
+                self.configure_drone_show_origin(self.resting_amsl() - 0.5, north_m=0.15)
+                self.set_parameter("SIM_VICON_GLIT_Z", -rest_error)
+                self.delay_sim_time(10)
+                self.schedule_drone_show(20)
+                self.wait_armed(timeout=30)
+                # the error has to follow the height closely, on a busy computer too
+                self.set_parameter("SIM_SPEEDUP", 1)
+                pad = self.assert_receive_message('SIM_STATE', timeout=5).alt
+                left_at = None
+                sent = -rest_error
+                tstart = self.get_sim_time()
+                while self.get_sim_time_cached() - tstart < 20:
+                    height = self.assert_receive_message('SIM_STATE', timeout=5).alt - pad
+                    now = self.get_sim_time_cached()
+                    if left_at is None and height > 0.005:
+                        left_at = now
+                    glitch = -error_at(height, -1 if left_at is None else now - left_at)
+                    if abs(glitch - sent) > 0.005 or (glitch == 0 and sent != 0):
+                        self.send_set_parameter_direct("SIM_VICON_GLIT_Z", glitch)
+                        sent = glitch
+                self.set_parameter("SIM_SPEEDUP", 10)
+                self.wait_disarmed(timeout=120)
+                m = self.drone_show_climb_measurements(name, rest_error=rest_error)
+
+                def expect(condition, what):
+                    if not condition:
+                        failures.append("%s: %s" % (name, what))
+                # an error that stays moves the drone by as much
+                lasting = abs(error_at(10, 10))
+                expect(abs(m["error_after_8s"] - lasting) < 0.05, "%.3f m from the plan after 8 s" % m["error_after_8s"])
+                expect(m["lowest_above_pad"] > 0.05, "back to %.3f m above the pad" % m["lowest_above_pad"])
+                # The height filter needs seconds to take in a change; the drone is off by the error until then,
+                # and overshoots when the change comes at the liftoff. That is so without a height reference too.
+                expect(m["highest_above_top"] < 2 * size, "%.3f m above the plan's top" % m["highest_above_top"])
+                expect(m["true_drop"] < size + 0.1, "sinks by %.3f m" % m["true_drop"])
+                expect(m["handoff_above_pad"] > 0.1,
+                       "follows sideways from %.3f m above the pad" % m["handoff_above_pad"])
+
+            if failures:
+                raise NotAchievedException("; ".join(failures))
+        finally:
+            self.disarm_vehicle(force=True)
+            self.context_pop()
             os.remove(os.path.join("axio", "show.bin"))
             self.reboot_sitl()
 
@@ -15033,6 +15143,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.DroneShowPadHeightCheck,
              self.DroneShowPadHeightClimb,
              self.DroneShowPadHeightAbort,
+             self.DroneShowPadHeightEstimateJumps,
              self.DroneShowShutdownBlackout,
         ])
         return ret
