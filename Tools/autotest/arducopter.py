@@ -13854,14 +13854,23 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
     def authorize_drone_show_at(self, unix_time):
         '''authorize the scheduled show once the vehicle's clock reaches unix_time'''
+        speedup = self.get_parameter("SIM_SPEEDUP")
+
+        def wait_until(when):
+            while self.assert_receive_message('SYSTEM_TIME', timeout=5).time_unix_usec * 1e-6 < when:
+                pass
+
         self.context_push()
         self.set_message_rate_hz('SYSTEM_TIME', 20)
         try:
-            while self.assert_receive_message('SYSTEM_TIME', timeout=5).time_unix_usec * 1e-6 < unix_time:
-                pass
+            wait_until(unix_time - 2)
+            # the command has to come at the right moment, on a busy computer too
+            self.set_parameter("SIM_SPEEDUP", 1)
+            wait_until(unix_time)
+            self.set_parameter("SHOW_START_AUTH", 1, add_to_context=False)
         finally:
             self.context_pop()
-        self.set_parameter("SHOW_START_AUTH", 1)
+        self.set_parameter("SIM_SPEEDUP", speedup)
 
     def drone_show_stages(self):
         '''returns the show stage changes in the current onboard log'''
@@ -14286,6 +14295,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_parameters({
             "SHOW_CTRL_RATE": 50,
             "SHOW_TKOFF_ERR_Z": 0.15,
+            # at the usual 100 a busy computer writes the onboard log too late for the measurements
+            "SIM_SPEEDUP": 10,
             # vertical limits and position gain of the AXIOLIGHT-REVB defaults: the climb asks for
             # up to 3 m/s/s, and the stock limit is 1 m/s/s
             "WP_ACC_Z": 5,
@@ -14330,11 +14341,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.load_drone_show_climb(pad_m, **kwargs)
         self.configure_drone_show_origin(self.resting_amsl() - pad_m - above_plan_m, pad_offset_m)
 
-    def drone_show_climb_measurements(self, name, rest_error=0):
+    def drone_show_climb_measurements(self, name, armed_at, rest_error=0):
         '''measures the climb of the last show in the onboard log against the truth of the simulator,
         with heights above the height reference of the show, and writes it to a CSV file.
+        armed_at: when the motors started, to tell this flight from the one before
         rest_error: how much too high the height estimate was on the pad'''
         report = self.drone_show_liftoff_report()
+        if report["t_takeoff"] < armed_at - 5:
+            raise NotAchievedException("%s: the flight is not in the onboard log" % name)
         if report["t_performing"] is None:
             raise NotAchievedException("Unexpected stages after takeoff: %s" % str(report["stages_after_takeoff"]))
         shrf, sim = report["shrf"], report["sim"]
@@ -14409,10 +14423,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         if late is not None:
             self.authorize_drone_show_at(start + late)
         self.wait_armed(timeout=30)
+        armed_at = self.get_sim_time()
         self.set_parameter("SIM_VICON_GLIT_Z", sink)
         self.wait_disarmed(timeout=120)
         self.set_parameter("SIM_VICON_GLIT_Z", 0)
-        return self.drone_show_climb_measurements(name)
+        return self.drone_show_climb_measurements(name, armed_at)
 
     def drone_show_not_at_takeoff_position(self):
         '''returns the "not at takeoff position" preflight flag of the show status'''
@@ -14438,7 +14453,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.set_message_rate_hz('SIM_STATE', 10)
         tstart = self.get_sim_time()
         while self.get_sim_time_cached() - tstart < 22:
-            alt = self.assert_receive_message('SIM_STATE').alt
+            alt = self.assert_receive_message('SIM_STATE', timeout=5).alt
             highest, lowest = max(highest, alt), min(lowest, alt)
             if armed_by_gcs and self.get_sim_time_cached() - tstart < 10 and not self.armed():
                 raise NotAchievedException("Motors stopped too early to test with")
@@ -14580,8 +14595,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.configure_drone_show_origin(None, north_m=0.5)
             self.assert_drone_show_refuses_takeoff()
         finally:
-            self.context_pop()
             self.disarm_vehicle(force=True)
+            self.context_pop()
             os.remove(os.path.join("axio", "show.bin"))
             self.reboot_sitl()
 
@@ -14664,10 +14679,72 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             if failures:
                 raise NotAchievedException("; ".join(failures))
         finally:
-            self.context_pop()
             self.disarm_vehicle(force=True)
+            self.context_pop()
             os.remove(os.path.join("axio", "show.bin"))
             self.reboot_sitl()
+
+    def fly_with_height_error(self, rest_error, error_at):
+        '''flies the loaded show from a pad at 0.5 m, 0.15 m beside its place. The drone believes to be
+        too high by rest_error on the pad, then by error_at(true height above the pad, time since it left
+        the pad or -1). Returns when the motors started.'''
+        self.change_mode('STABILIZE')
+        self.set_parameter("SIM_VICON_GLIT_Z", 0)
+        self.delay_sim_time(10)
+        self.configure_drone_show_origin(self.resting_amsl() - 0.5, north_m=0.15)
+        self.set_parameter("SIM_VICON_GLIT_Z", -rest_error)
+        self.delay_sim_time(10)
+        speedup = self.get_parameter("SIM_SPEEDUP")
+        self.schedule_drone_show(20)
+        self.wait_armed(timeout=30)
+        armed_at = self.get_sim_time()
+        self.set_parameter("SIM_SPEEDUP", 1)  # the error has to follow the height closely
+        pad = self.assert_receive_message('SIM_STATE', timeout=5).alt
+        left_at = None
+        sent = -rest_error
+        while self.get_sim_time_cached() - armed_at < 20:
+            height = self.assert_receive_message('SIM_STATE', timeout=5).alt - pad
+            now = self.get_sim_time_cached()
+            if left_at is None and height > 0.005:
+                left_at = now
+            glitch = -error_at(height, -1 if left_at is None else now - left_at)
+            if abs(glitch - sent) > 0.005 or (glitch == 0 and sent != 0):
+                self.send_set_parameter_direct("SIM_VICON_GLIT_Z", glitch)
+                sent = glitch
+        self.set_parameter("SIM_SPEEDUP", speedup)
+        self.wait_disarmed(timeout=120)
+        return armed_at
+
+    def height_error_lag(self, armed_at, error_at):
+        '''returns the longest time for which the height error of the flight that was armed at armed_at
+        was not the one that error_at asks for, from the liftoff on'''
+        dfreader = self.dfreader_for_current_onboard_log()
+        error = pad = left_at = wrong_since = None
+        longest = 0
+        while True:
+            m = dfreader.recv_match(type=['PARM', 'SIM2'])
+            if m is None:
+                return longest
+            t = m.TimeUS * 1e-6
+            if m.get_type() == 'PARM':
+                if m.Name == 'SIM_VICON_GLIT_Z':
+                    error = -m.Value
+                continue
+            if t < armed_at or pad is None:
+                pad = -m.PD
+                continue
+            if t > armed_at + 20:
+                return longest
+            height = -m.PD - pad
+            if left_at is None:
+                if height <= 0.005:
+                    continue
+                left_at = t
+            if abs(error - error_at(height, t - left_at)) < 0.1:
+                wrong_since = None
+            else:
+                wrong_since = t if wrong_since is None else wrong_since
+                longest = max(longest, t - wrong_since)
 
     def DroneShowPadHeightEstimateJumps(self):
         '''the height estimate changes while a drone that follows the show from its pad is near the floor'''
@@ -14725,33 +14802,15 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
 
             for name, rest_error, error_at in cases:
                 self.start_subtest(name)
-                self.change_mode('STABILIZE')
-                self.set_parameter("SIM_VICON_GLIT_Z", 0)
-                self.delay_sim_time(10)
-                # beside its pad, so that it has to move sideways
-                self.configure_drone_show_origin(self.resting_amsl() - 0.5, north_m=0.15)
-                self.set_parameter("SIM_VICON_GLIT_Z", -rest_error)
-                self.delay_sim_time(10)
-                self.schedule_drone_show(20)
-                self.wait_armed(timeout=30)
-                # the error has to follow the height closely, on a busy computer too
-                self.set_parameter("SIM_SPEEDUP", 1)
-                pad = self.assert_receive_message('SIM_STATE', timeout=5).alt
-                left_at = None
-                sent = -rest_error
-                tstart = self.get_sim_time()
-                while self.get_sim_time_cached() - tstart < 20:
-                    height = self.assert_receive_message('SIM_STATE', timeout=5).alt - pad
-                    now = self.get_sim_time_cached()
-                    if left_at is None and height > 0.005:
-                        left_at = now
-                    glitch = -error_at(height, -1 if left_at is None else now - left_at)
-                    if abs(glitch - sent) > 0.005 or (glitch == 0 and sent != 0):
-                        self.send_set_parameter_direct("SIM_VICON_GLIT_Z", glitch)
-                        sent = glitch
-                self.set_parameter("SIM_SPEEDUP", 10)
-                self.wait_disarmed(timeout=120)
-                m = self.drone_show_climb_measurements(name, rest_error=rest_error)
+                for _ in range(3):
+                    armed_at = self.fly_with_height_error(rest_error, error_at)
+                    lag = self.height_error_lag(armed_at, error_at)
+                    if lag < 0.3:
+                        break
+                    self.progress("The height error came %.2f s late, flying again" % lag)
+                else:
+                    raise NotAchievedException("%s: this computer is too busy to change the height error in time" % name)
+                m = self.drone_show_climb_measurements(name, armed_at, rest_error=rest_error)
 
                 def expect(condition, what):
                     if not condition:
@@ -14804,7 +14863,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                         self.write_drone_show_file([(5, 0, 0, 0.5), (4, 0, 0, 2.5), (10, 0, 0, 2.5), (4, 0, 0, 0.5)],
                                                    pad_m=0.5, rth=True)
                         self.run_cmd(mavutil.mavlink.MAV_CMD_USER_1, p1=0)
-                    pad = self.assert_receive_message('SIM_STATE').alt
+                    pad = self.assert_receive_message('SIM_STATE', timeout=5).alt
                     start = self.schedule_drone_show(20)
                     self.wait_armed(timeout=30)
                     # the abort has to come at the right moment, on a busy computer too
@@ -14813,7 +14872,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                     # earlier than SHOW_FOLLOW_ALT, a return to home just lands
                     climb = 0.25 if how == "RTH" else 0.05
                     tstart = self.get_sim_time()
-                    while self.assert_receive_message('SIM_STATE').alt < pad + climb:
+                    while self.assert_receive_message('SIM_STATE', timeout=5).alt < pad + climb:
                         if self.get_sim_time_cached() - tstart > 20:
                             raise NotAchievedException("%s: did not take off" % name)
                     if how == "RTH":
@@ -14831,8 +14890,8 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                     self.set_rc(3, 1000)
                     self.check_drone_show_abort(name, how)
         finally:
-            self.context_pop()
             self.disarm_vehicle(force=True)
+            self.context_pop()
             os.remove(os.path.join("axio", "show.bin"))
             self.reboot_sitl()
 
