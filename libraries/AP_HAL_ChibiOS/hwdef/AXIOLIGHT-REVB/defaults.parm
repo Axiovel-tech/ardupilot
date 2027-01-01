@@ -349,9 +349,9 @@ SHOW_TAKEOFF_ERR,0.25
 
 # A drone standing more than 0.35 m higher or lower than its planned pad does
 # not take off. Checked only if the show is uploaded with a common height
-# reference (SHOW_ORIGIN_AMSL). The measured spread of the heights of a fleet
-# at rest is 4 to 5 cm, but the height can be less accurate below the lowest
-# anchors and near the edge of a hall. The climb fades out up to 0.5 m.
+# reference (SHOW_ORIGIN_AMSL). In 113 takeoffs of December 2026 the estimated
+# height at rest was at most 0.24 m from the middle of the fleet (median
+# 0.02 m). The climb fades out up to 0.5 m.
 SHOW_TKOFF_ERR_Z,0.35
 
 # Drone show LED output
