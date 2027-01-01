@@ -13853,11 +13853,15 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         return start_gps + 315964800 - 18
 
     def authorize_drone_show_at(self, unix_time):
-        '''authorize the scheduled show once the vehicle's clock reaches unix_time'''
+        '''authorize the scheduled show once the vehicle's clock reaches unix_time.
+        Returns how many seconds later the vehicle had the authorization.'''
         speedup = self.get_parameter("SIM_SPEEDUP")
 
+        def vehicle_time():
+            return self.assert_receive_message('SYSTEM_TIME', timeout=5).time_unix_usec * 1e-6
+
         def wait_until(when):
-            while self.assert_receive_message('SYSTEM_TIME', timeout=5).time_unix_usec * 1e-6 < when:
+            while vehicle_time() < when:
                 pass
 
         self.context_push()
@@ -13868,9 +13872,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.set_parameter("SIM_SPEEDUP", 1)
             wait_until(unix_time)
             self.set_parameter("SHOW_START_AUTH", 1, add_to_context=False)
+            delay = vehicle_time() - unix_time
         finally:
             self.context_pop()
         self.set_parameter("SIM_SPEEDUP", speedup)
+        return delay
 
     def drone_show_stages(self):
         '''returns the show stage changes in the current onboard log'''
@@ -14419,9 +14425,18 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
     def fly_drone_show_from_pad(self, name, late=None, sink=0):
         '''flies the configured show and measures its climb. late: authorize the start this many seconds
         after the start of the show. sink: the height estimate sinks by this much once the motors run.'''
-        start = self.schedule_drone_show(20, authorize=late is None)
-        if late is not None:
-            self.authorize_drone_show_at(start + late)
+        for _ in range(3):
+            start = self.schedule_drone_show(20, authorize=late is None)
+            delay = 0 if late is None else self.authorize_drone_show_at(start + late)
+            if delay < 0.3:
+                break
+            self.progress("The authorization came %.2f s late, starting again" % delay)
+            self.delay_sim_time(5)  # the drone takes off or gives up in that time
+            if self.armed():
+                self.wait_disarmed(timeout=120)
+            self.change_mode('STABILIZE')
+        else:
+            raise NotAchievedException("%s: this computer is too busy to authorize the start in time" % name)
         self.wait_armed(timeout=30)
         armed_at = self.get_sim_time()
         self.set_parameter("SIM_VICON_GLIT_Z", sink)
@@ -14842,6 +14857,40 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         packet = b"\x05" + packet
         self.mav.mav.data64_send(0x5C, len(packet), list(packet.ljust(64, b"\0")))
 
+    def abort_drone_show_climb(self, name, how, delta):
+        '''flies a show from a pad delta higher than planned and stops its climb: how is LAND, LOITER or RTH'''
+        # a climb of 6 s: a high pad's offset is gone within 2 s in a faster one
+        self.prepare_drone_show_on_pad(0.5, delta, delta, climb_s=6)
+        if how == "RTH":  # not available for .gdmb shows
+            self.write_drone_show_file([(5, 0, 0, 0.5), (4, 0, 0, 2.5), (10, 0, 0, 2.5), (4, 0, 0, 0.5)],
+                                       pad_m=0.5, rth=True)
+            self.run_cmd(mavutil.mavlink.MAV_CMD_USER_1, p1=0)
+        pad = self.assert_receive_message('SIM_STATE', timeout=5).alt
+        start = self.schedule_drone_show(20)
+        self.wait_armed(timeout=30)
+        # the abort has to come at the right moment, on a busy computer too
+        self.set_parameter("SIM_SPEEDUP", 1)
+        self.set_rc(3, 1500)  # Loiter holds the height
+        # earlier than SHOW_FOLLOW_ALT, a return to home just lands
+        climb = 0.25 if how == "RTH" else 0.05
+        tstart = self.get_sim_time()
+        while self.assert_receive_message('SIM_STATE', timeout=5).alt < pad + climb:
+            if self.get_sim_time_cached() - tstart > 20:
+                raise NotAchievedException("%s: did not take off" % name)
+        if how == "RTH":
+            # the plan has climbed for 2 s then
+            self.trigger_drone_show_rth(start, 7)
+        else:
+            self.delay_sim_time(0.9)
+            self.change_mode(how)
+            self.set_parameter("SIM_SPEEDUP", 5)
+        if how == "LOITER":
+            self.delay_sim_time(8)
+            self.change_mode('LAND')
+        self.wait_disarmed(timeout=60)
+        self.set_parameter("SIM_SPEEDUP", 5)
+        self.set_rc(3, 1000)
+
     def DroneShowPadHeightAbort(self):
         '''a climb from a pad at another height than planned is stopped while the offset is active'''
         self.context_push()
@@ -14857,38 +14906,14 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
                 for delta in 0.48, -0.48:
                     name = "%s%+.2f" % (how, delta)
                     self.start_subtest(name)
-                    # a climb of 6 s: a high pad's offset is gone within 2 s in a faster one
-                    self.prepare_drone_show_on_pad(0.5, delta, delta, climb_s=6)
-                    if how == "RTH":  # not available for .gdmb shows
-                        self.write_drone_show_file([(5, 0, 0, 0.5), (4, 0, 0, 2.5), (10, 0, 0, 2.5), (4, 0, 0, 0.5)],
-                                                   pad_m=0.5, rth=True)
-                        self.run_cmd(mavutil.mavlink.MAV_CMD_USER_1, p1=0)
-                    pad = self.assert_receive_message('SIM_STATE', timeout=5).alt
-                    start = self.schedule_drone_show(20)
-                    self.wait_armed(timeout=30)
-                    # the abort has to come at the right moment, on a busy computer too
-                    self.set_parameter("SIM_SPEEDUP", 1)
-                    self.set_rc(3, 1500)  # Loiter holds the height
-                    # earlier than SHOW_FOLLOW_ALT, a return to home just lands
-                    climb = 0.25 if how == "RTH" else 0.05
-                    tstart = self.get_sim_time()
-                    while self.assert_receive_message('SIM_STATE', timeout=5).alt < pad + climb:
-                        if self.get_sim_time_cached() - tstart > 20:
-                            raise NotAchievedException("%s: did not take off" % name)
-                    if how == "RTH":
-                        # the plan has climbed for 2 s then
-                        self.trigger_drone_show_rth(start, 7)
+                    for _ in range(3):
+                        self.abort_drone_show_climb(name, how, delta)
+                        late = self.check_drone_show_abort(name, how)
+                        if late < 0.3:
+                            break
+                        self.progress("The abort came %.2f s late, flying again" % late)
                     else:
-                        self.delay_sim_time(0.9)
-                        self.change_mode(how)
-                        self.set_parameter("SIM_SPEEDUP", 5)
-                    if how == "LOITER":
-                        self.delay_sim_time(8)
-                        self.change_mode('LAND')
-                    self.wait_disarmed(timeout=60)
-                    self.set_parameter("SIM_SPEEDUP", 5)
-                    self.set_rc(3, 1000)
-                    self.check_drone_show_abort(name, how)
+                        raise NotAchievedException("%s: this computer is too busy to abort in time" % name)
         finally:
             self.disarm_vehicle(force=True)
             self.context_pop()
@@ -14896,10 +14921,11 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.reboot_sitl()
 
     def check_drone_show_abort(self, name, how):
-        '''checks the last flight in the onboard log: how is LAND, LOITER or RTH'''
+        '''checks the last flight in the onboard log: how is LAND, LOITER or RTH.
+        Returns how many seconds the abort came too late; the flight is not checked if that is 0.3 or more.'''
         dfreader = self.dfreader_for_current_onboard_log()
         takeoff = abort = stage = None
-        rth = False
+        rth = None
         offsets, sim = [], []
         while True:
             m = dfreader.recv_match(type=['SHOW', 'MODE', 'SHCL', 'SIM2', 'CRTH'])
@@ -14909,7 +14935,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             if m.get_type() == 'SHOW':
                 if m.Stage == self.DRONE_SHOW_STAGE_TAKEOFF and stage != m.Stage:
                     takeoff, abort, offsets, sim = t, None, [], sim[-100:]
-                    rth = False
+                    rth = None
                     show_start = t - m.ClockMS * 1e-3
                 stage = m.Stage
             elif m.get_type() == 'SHCL':
@@ -14917,15 +14943,18 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             elif m.get_type() == 'SIM2':
                 sim.append((t, -m.PD, -m.VD))
             elif m.get_type() == 'CRTH':
-                rth = True
+                rth = t if rth is None else rth
             elif takeoff is not None and abort is None:
                 abort = t
         if how == "RTH":
             abort = show_start + 7  # on the show clock; the packet is logged when it arrives
-        if takeoff is None or abort is None or rth != (how == "RTH"):
+        if takeoff is None or abort is None or (rth is not None) != (how == "RTH"):
             raise NotAchievedException("%s: no abort found" % name)
         ground = [h for (t, h, _) in sim if t < takeoff][-1]
         left = [t for (t, h, _) in sim if h > ground + 0.05][0]
+        late = rth - abort if how == "RTH" else abort - left - 1.2
+        if late >= 0.3:
+            return late
         offset = [o for (t, o) in offsets if t <= abort][-1]
         at_abort = [h for (t, h, _) in sim if t <= abort][-1]
         after = [(t, h, v) for (t, h, v) in sim if t > abort]
@@ -14950,6 +14979,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             held = [h for (t, h, _) in after if abort + 2 < t < abort + 7]
             if max(held) - min(held) > 0.1:
                 raise NotAchievedException("%s: does not hold its height" % name)
+        return late
 
     def DroneShowShutdownBlackout(self):
         '''shutdown blackout: black is pushed before the ACK and re-pushed while latched'''
