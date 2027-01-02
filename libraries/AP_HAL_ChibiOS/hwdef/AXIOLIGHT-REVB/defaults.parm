@@ -226,6 +226,8 @@ RTL_SPEED_MS,0
 LAND_ALT_LOW_M,10
 LAND_REPOSITION,1
 LAND_SPD_MS,0.5
+# A fence breach lands in place instead of flying back to the pad
+FENCE_ACTION,2
 
 # Battery voltage monitor and warnings
 BATT_MONITOR,3
