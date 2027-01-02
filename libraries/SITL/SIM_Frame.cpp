@@ -511,6 +511,12 @@ void Frame::load_frame_params(const char *model_json)
         FRAME_VAR(mdrag_coef),
         {"moment_inertia", &model.moment_of_inertia, VarType::VECTOR3F},
         FRAME_VAR(num_motors),
+        FRAME_VAR(motorTimeConstant),
+        FRAME_VAR(motorMaxRPM),
+        FRAME_VAR(rotorTorquePerThrust),
+        FRAME_VAR(rotorInertia),
+        {"linearDrag", &model.linearDrag, VarType::VECTOR3F},
+        {"linearDragPosition", &model.linearDragPosition, VarType::VECTOR3F},
     };
 
     for (uint8_t i=0; i<ARRAY_SIZE(vars); i++) {
@@ -631,6 +637,7 @@ void Frame::init(const char *frame_str, Battery *_battery)
                                model.diagonal_size, power_factor, model.maxVoltage, effective_prop_area, velocity_max,
                                model.motor_pos[i], model.motor_thrust_vec[i], model.yaw_factor[i], true_prop_area,
                                model.mdrag_coef);
+        motors[i].set_rotor_model(model.motorTimeConstant, model.motorMaxRPM, model.rotorTorquePerThrust, model.rotorInertia);
     }
 
     if (is_zero(model.moment_of_inertia.x) || is_zero(model.moment_of_inertia.y) || is_zero(model.moment_of_inertia.z)) {
@@ -686,7 +693,9 @@ void Frame::calculate_forces(const Aircraft &aircraft,
         torque += mtorque;
         thrust += mthrust;
         // simulate motor rpm
-        if (!is_zero(_sitl->vibe_motor)) {
+        if (motors[i].has_rpm()) {
+            rpm[motor_offset+i] = motors[i].get_rpm();
+        } else if (!is_zero(_sitl->vibe_motor)) {
             rpm[motor_offset+i] = motors[i].get_command() * AP::sitl()->vibe_motor * 60.0f;
         }
     }
@@ -722,6 +731,21 @@ void Frame::calculate_forces(const Aircraft &aircraft,
         }
 
         thrust -= drag_bf;
+
+        if (!model.linearDrag.is_zero()) {
+            // drag proportional to the airspeed of the point it acts on
+            const Vector3f vel_point = vel_air_bf + (gyro % model.linearDragPosition);
+            const Vector3f linear_drag {
+                model.linearDrag.x * vel_point.x,
+                model.linearDrag.y * vel_point.y,
+                model.linearDrag.z * vel_point.z
+            };
+            thrust -= linear_drag;
+            const Vector3f drag_torque = model.linearDragPosition % (-linear_drag);
+            rot_accel.x += drag_torque.x / model.moment_of_inertia.x;
+            rot_accel.y += drag_torque.y / model.moment_of_inertia.y;
+            rot_accel.z += drag_torque.z / model.moment_of_inertia.z;
+        }
     }
 
     body_accel = thrust/aircraft.gross_mass();

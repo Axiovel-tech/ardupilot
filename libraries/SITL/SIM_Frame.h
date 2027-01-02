@@ -143,6 +143,23 @@ private:
         // number of motors
         float num_motors = 4;
 
+        // optional rotor model, all zero by default (see Motor::set_rotor_model)
+        // time constant of the rotor speed, seconds
+        float motorTimeConstant = 0;
+        // rotor speed at full command and full battery voltage. When set, the
+        // simulated RPM is the rotor speed instead of command * SIM_VIB_MOT_MAX
+        float motorMaxRPM = 0;
+        // rotor drag torque per newton of thrust, metres
+        float rotorTorquePerThrust = 0;
+        // moment of inertia of one rotor, kg.m^2
+        float rotorInertia = 0;
+
+        // optional drag proportional to airspeed, newtons per m/s on each body
+        // axis, applied at linearDragPosition (metres from the centre of
+        // gravity, body frame) so that it also tilts the vehicle
+        Vector3f linearDrag;
+        Vector3f linearDragPosition;
+
     } default_model;
 
 protected:

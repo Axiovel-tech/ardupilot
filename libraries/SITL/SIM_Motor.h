@@ -119,8 +119,35 @@ public:
         return last_command;
     }
 
+    // optional rotor model, from the frame's json file. All zero keeps the
+    // model above: thrust follows the command at once, the rotor torque comes
+    // from the command and the frame size
+    //   _spin_tau: time constant of the rotor speed, seconds
+    //   _rpm_max: rotor speed at full command and full battery voltage
+    //   _torque_per_thrust: rotor drag torque per newton of thrust, metres
+    //   _rotor_inertia: of one rotor (propeller and bell), kg.m^2; needs _rpm_max
+    void set_rotor_model(float _spin_tau, float _rpm_max, float _torque_per_thrust, float _rotor_inertia) {
+        spin_tau = _spin_tau;
+        rpm_max = _rpm_max;
+        torque_per_thrust = _torque_per_thrust;
+        rotor_inertia = _rotor_inertia;
+    }
+
+    // true when the frame gave a rotor speed, so that get_rpm() is valid
+    bool has_rpm(void) const {
+        return is_positive(rpm_max);
+    }
+
+    // rotor speed in revolutions per minute
+    float get_rpm(void) const {
+        return speed_fraction * rpm_max;
+    }
+
     // calculate thrust of motor
     float calc_thrust(float command, float air_density, float velocity_in, float voltage_scale) const;
+
+    // thrust of a rotor turning at speed_fraction of its full speed
+    float calc_thrust_at_speed(float fraction, float air_density, float velocity_in) const;
 
 private:
     float mot_pwm_min;
@@ -140,6 +167,14 @@ private:
 
     float last_command;
     uint64_t last_calc_us;
+
+    // optional rotor model, see set_rotor_model()
+    float spin_tau = 0;
+    float rpm_max = 0;
+    float torque_per_thrust = 0;
+    float rotor_inertia = 0;
+    // rotor speed as a fraction of the speed at full command and full voltage
+    float speed_fraction = 0;
 
     Vector3f position;
     Vector3f thrust_vector;

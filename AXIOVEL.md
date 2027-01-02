@@ -35,6 +35,7 @@ Discord guidance does not. `AVCopter-4.6` is no longer supported
 | AXIOLIGHT boards: REVA (board ID 1153), REVB (1177), REVB-NOBARO (REVB without a barometer, the variant the fleet flies) | `libraries/AP_HAL_ChibiOS/hwdef/AXIOLIGHT-*/`, `Tools/bootloaders/AXIOLIGHT-REV*_bl.bin` | `defaults.parm` comments |
 | Firmware update from the SD card (REVB bootloader), and its SITL emulation | `Tools/AP_Bootloader/flash_from_sd.cpp`, `libraries/AP_HAL_SITL/SDCardOTA.cpp` | `Tools/AP_Bootloader/README.md` |
 | SITL IMU at 2 kHz (fast-rate thread), deeper Vicon buffer | `AP_InertialSensor_SITL.h`, `libraries/SITL/SIM_Vicon.cpp` | |
+| SITL frame models of the AxioLight, one per build, measured from the fleet's flight logs: `--model bfxrev:@ROMFS/models/AxioLight.json` is the standard drone and the one to use (Rev C, three-wide-webs prop guards, LED diffusor, Gemfan two-blade); the earlier builds are `-Bare` (Gemfan two-blade), `-HQProp`, `-Triblade`, `-Case` (PA11 case), `-Guard` (Rev B with prop guards, no diffusor) and `-Guard-HQProp`; sensor noise in `AxioLight.parm`. The frame files are generated (their header says by what); the fleet's tune is not in them. Behind them, optional keys of a frame's json: rotor speed with a time constant and its RPM (`motorTimeConstant`, `motorMaxRPM`), rotor drag torque and inertia (`rotorTorquePerThrust`, `rotorInertia`), drag proportional to airspeed applied at a point (`linearDrag`, `linearDragPosition`). A frame file without them flies as before | `Tools/autotest/models/AxioLight*`, `libraries/SITL/SIM_Motor.cpp`, `SIM_Frame.cpp` | the comments in the frame files; axio-fleet `investigations/2026-12-15-sitl-physics-match` |
 | RTLS tag telemetry in the flight log: `LOGGING_DATA` frames addressed to the vehicle become the `TG*` records, `TGFC` counts what arrived | `libraries/AP_TagLog/` (`TagLog_Frame.c` plain C), the `LOGGING_DATA` case in `ArduCopter/GCS_MAVLink_Copter.cpp` | `rtls-tag-fc-log.md` |
 | MAVLink receive reads the rest of a frame in one UART read instead of one read per byte (no byte past a frame read before it is handled) | `GCS_MAVLINK::update_receive()`, `mavlink_frame_bytes_left()` in `GCS_MAVLink.h` | the code comment |
 
@@ -76,7 +77,8 @@ Discord guidance does not. `AVCopter-4.6` is no longer supported
 ## Testing
 
 Of these, CI runs the unit tests and `VisionPosition`, `TagLog`,
-`DroneShowTakeoffTimes`, `DroneShowGdmb` and `DroneShowFollowFromPad`
+`DroneShowTakeoffTimes`, `DroneShowGdmb`, `DroneShowFollowFromPad` and
+`AxioLightFrameModels`
 ([docs/axiovel-ci.md](docs/axiovel-ci.md)).
 Run what covers your change and say in the PR what you ran.
 
@@ -93,6 +95,9 @@ Run what covers your change and say in the PR what you ran.
   `DroneShowGdmb` (a certified `.gdmb` flown in SHOW mode; its fixture is
   one drone of axio-e2e's `specs/shows/quartet.gdm`), `DroneShowTakeoffPadSink`,
   `DroneShowFollowFromPad` (takeoff with `SHOW_FOLLOW_ALT`, same fixture),
+  `AxioLightFrameModels` (the standard and the bare AxioLight frame model with
+  the REVB defaults: hover rotor speed, forward and sideways drag against the
+  frame file),
   `ExtNavClockReset`, `TagLog` (tag telemetry frames into the log, not forwarded),
   `VisionPosition` (per-axis covariance, extnav Z origin), `VirtualCompass`,
   `VirtualCompassMission` and their `RateThread` variants.

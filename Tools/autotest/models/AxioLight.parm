@@ -1,0 +1,13 @@
+# Sensor noise that goes with the AxioLight frame model (AxioLight.json), measured
+# on the fleet's flight logs of 2026-11. Simulation only: never load on a vehicle.
+
+# gyro noise with the motors running, to log 2 to 4 deg/s after the filters
+SIM_GYR1_RND 40
+SIM_GYR2_RND 40
+
+# position fixes of the simulated Vicon, when it stands in for the RTLS tag:
+# 0.8 cm sideways and 1.8 cm in height at the tag's 83 Hz
+SIM_VICON_PSTD_X 0.008
+SIM_VICON_PSTD_Y 0.008
+SIM_VICON_PSTD_Z 0.018
+SIM_VICON_RATE 83

@@ -7,7 +7,7 @@ that target again. Two Axiovel workflows run on their own:
 
 | Workflow | Runs on | Jobs |
 |---|---|---|
-| `axiovel_copter_autotest.yml` (*Axiovel Copter autotest*) | a pull request whose **base** branch matches `AVCopter*` or `AVCopter/**`, from a branch of this repository (fork PRs are skipped) | `Copter SITL smoke`: `build.Copter` and these autotests (`ArmFeatures`, `SetHome`, `InitialMode`, `LoiterToAlt`, `VisionPosition`, `TagLog`, `MAV_CMD_CONDITION_YAW`, `DroneShowTakeoffTimes`, `DroneShowGdmb`, `DroneShowFollowFromPad`, `DroneShowShutdownBlackout`), then `Tools/scripts/show_schedule_sitl.py` and the unit tests `test_taglog`, `test_gdmb`, `test_sdcard_ota`, `test_jitter_correction`, `test_baro_bmp581`, `test_mavlink_receive`, `test_mavlink_frame_reads` and `test_sim_aircraft_ground`. `AxioLight Copter build`: compiles AXIOLIGHT-REVA, REVB and REVB-NOBARO. |
+| `axiovel_copter_autotest.yml` (*Axiovel Copter autotest*) | a pull request whose **base** branch matches `AVCopter*` or `AVCopter/**`, from a branch of this repository (fork PRs are skipped) | `Copter SITL smoke`: `build.Copter` and these autotests (`ArmFeatures`, `SetHome`, `InitialMode`, `LoiterToAlt`, `VisionPosition`, `TagLog`, `MAV_CMD_CONDITION_YAW`, `DroneShowTakeoffTimes`, `DroneShowGdmb`, `DroneShowFollowFromPad`, `DroneShowShutdownBlackout`, `AxioLightFrameModels`), then `Tools/scripts/show_schedule_sitl.py` and the unit tests `test_taglog`, `test_gdmb`, `test_sdcard_ota`, `test_jitter_correction`, `test_baro_bmp581`, `test_mavlink_receive`, `test_mavlink_frame_reads` and `test_sim_aircraft_ground`. `AxioLight Copter build`: compiles AXIOLIGHT-REVA, REVB and REVB-NOBARO. |
 | `axiovel_sitl_artifact.yml` (*Axiovel SITL artifact*) | a push to a branch matching `AVCopter*` or `AVCopter/**`, so every merge | Publishes the Copter SITL binary as `sitl-copter`, and the REVB and REVB-NOBARO application (`.apj`), the REVB bootloader and the combined provisioning `.hex` as `axiolight-revb-*` artifacts, each with a `manifest.json` (git SHA, board, SHA-256), kept 30 days. |
 
 AxioStack's `tooling/stack artifact fetch` installs `sitl-copter` from the run
@@ -29,6 +29,12 @@ coordinated change with AxioStack.
   does not show how smoothly a real drone leaves the pad. Not run:
   `DroneShowTakeoffPadSink`, the show-slot and schedule scripts, and the
   `.gdmb` SITL comparison.
+- The AxioLight frame models through `AxioLightFrameModels` only: the standard
+  and the bare model hover at the rotor speed and fly with the forward and
+  sideways drag their frame files state. Not checked: the rotor speed lag,
+  the rotor torque, the tilt-back moment, the other five frame files, and
+  how close any of it is to the real drones (axio-fleet
+  `investigations/2026-12-15-sitl-physics-match`).
 - No other Axiovel autotest (`ExtNavClockReset`, `VirtualCompass*`), and no
   bootloader or SD-card update test; the bootloader is only compiled, on push.
 
