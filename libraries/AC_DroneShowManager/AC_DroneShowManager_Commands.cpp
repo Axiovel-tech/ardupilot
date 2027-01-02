@@ -102,13 +102,14 @@ MAV_RESULT AC_DroneShowManager::handle_command_int_packet(const mavlink_command_
             // do not want to lose precision in the lat/lng direction due to
             // float representation
             //
+            // param2: common height offset of the pads (m), see SHOW_PAD_OFS_Z
             // param4: orientation
             // param5 (x): latitude (degE7)
             // param6 (y): longitude (degE7)
             // param7 (z): AMSL (mm)
             if (configure_show_coordinate_system(
                 packet.x, packet.y, static_cast<int32_t>(packet.z),
-                packet.param4
+                packet.param4, packet.param2
             )) {
                 return MAV_RESULT_ACCEPTED;
             } else {

@@ -27,3 +27,17 @@ def build(bld):
         cxxflags=['-Wno-undef'],
     )
     t.env.CXXFLAGS = ardupilotwaf.set_double_precision_flags(t.env.CXXFLAGS)
+
+    # Pieces of the show manager without a dependency on the rest of it
+    for name, source in ('climb', 'DroneShow_Climb.cpp'), ('pad_height', 'DroneShow_PadHeight.cpp'):
+        bld.ap_program(
+            features=features,
+            includes=[bld.srcnode.abspath() + '/tests/'],
+            source=['test_%s.cpp' % name, '../' + source],
+            use=['ap', 'GTEST'],
+            program_name='test_%s' % name,
+            program_groups='tests',
+            use_legacy_defines=False,
+            vehicle_binary=False,
+            cxxflags=['-Wno-undef'],
+        )

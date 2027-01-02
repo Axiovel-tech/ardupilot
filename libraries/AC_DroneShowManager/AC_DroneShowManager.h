@@ -18,10 +18,12 @@
 
 #include <skybrush/skybrush.h>
 
+#include "DroneShow_Climb.h"
 #include "DroneShow_CustomPackets.h"
 #include "DroneShow_Enums.h"
 #include "DroneShow_FenceConfig.h"
 #include "DroneShow_Gdmb.h"
+#include "DroneShow_PadHeight.h"
 
 class DroneShowLEDFactory;
 class DroneShowLED;
@@ -65,8 +67,11 @@ private:
         void convert_global_to_show_coordinate(const Location& loc, sb_vector3_t& vec) const;
 
         // Converts a coordinate given in the show coordinate system, in millimeters, to
-        // the global GPS coordinate system
-        void convert_show_to_global_coordinate(sb_vector3_t vec, Location& loc) const;
+        // the global GPS coordinate system. The altitude of the location is cut to
+        // whole centimeters; alt_remainder_cm, if given, receives the rest.
+        void convert_show_to_global_coordinate(
+            sb_vector3_t vec, Location& loc, float* alt_remainder_cm = nullptr
+        ) const;
 
         // Converts a yaw angle given in the show coordinate system, in degrees, to
         // centidegrees relative to north
@@ -219,18 +224,26 @@ public:
     // Configures all relevant geofences of the show with a single call.
     bool configure_fences(DroneShow_FenceConfig& config) WARN_IF_UNUSED;
 
-    // Configures the show origin, orientation and AMSL reference in a single
-    // call. This function sets the corresponding SHOW_ parameters as if they
+    // Configures the show origin, orientation, AMSL reference and the common
+    // height offset of the pads in a single call. This function sets the corresponding SHOW_ parameters as if they
     // were set with multiple PARAM_SET MAVLink commands.
     //
     // The show will be controlled in AGL if the amsl argument is less than
     // SMALLEST_VALID_AMSL, i.e. less than or equal to
     bool configure_show_coordinate_system(
-        int32_t lat, int32_t lon, int32_t amsl_mm, float orientation_deg
+        int32_t lat, int32_t lon, int32_t amsl_mm, float orientation_deg, float pad_height_offset_m
     ) WARN_IF_UNUSED;
 
     // Returns the current authorization scope of the show
     DroneShowAuthorization get_authorization_scope() const;
+
+    // Notes that the drone starts tracking the show from its pad, at the given
+    // height estimate. The guided mode commands start at this height and return
+    // to the planned one during the climb, see DroneShowClimb.
+    void begin_climb_from_pad(float height_above_ekf_origin_m);
+
+    // Notes that a drone that tracks the show from its pad is clear of the pad
+    void notify_clear_of_pad() { _climb.set_clear_of_pad(); }
 
     // Returns the color of the LED light on the drone according to its light
     // program.
@@ -262,8 +275,11 @@ public:
 
     // Returns the desired position of the drone during the drone show the
     // given number of seconds after the start time, in the global coordinate
-    // system, using centimeters as units.
-    bool get_desired_global_position_at_seconds(float time, Location& loc) WARN_IF_UNUSED;
+    // system, using centimeters as units. The altitude is cut to whole
+    // centimeters; alt_remainder_cm, if given, receives the rest.
+    bool get_desired_global_position_at_seconds(
+        float time, Location& loc, float* alt_remainder_cm = nullptr
+    ) WARN_IF_UNUSED;
 
     // Returns the desired velocity of the drone during the drone show the
     // given number of seconds after the start time, in the global NEU
@@ -680,10 +696,17 @@ public:
     // Writes a message comparing the show reference with the estimated position into the log
     void write_show_reference_log_message(float time);
 
+    // Writes a message with the result of the pad height check into the log
+    void write_pad_height_log_message() const;
+
+    // Writes a message with the height offset of the climb from the pad into the log
+    void write_show_climb_log_message(float planned_height_m, const GuidedModeCommand& command) const;
+
     // Writes a message identifying the loaded show file into the log
     void write_show_identity_log_message() const;
 
     static const struct AP_Param::GroupInfo var_info[];
+    static const struct AP_Param::GroupInfo var_info2[];
 
     // Number of physical RGB LED outputs driven from the logical show light.
     static constexpr uint8_t RGB_LED_OUTPUT_COUNT = 2;
@@ -760,6 +783,14 @@ private:
 
         // Maximum allowed placement error before takeoff in the XY plane, in meters.
         AP_Float max_xy_placement_error_m;
+
+        // Maximum allowed difference between the height of the drone at rest
+        // and the expected height of its pad before takeoff, in meters. Exactly
+        // zero turns the check off; a negative value or NaN fails it.
+        AP_Float max_z_placement_error_m;
+
+        // Height by which all the pads are known to differ from the plan, in meters
+        AP_Float pad_height_offset_m;
 
         // Height above the pad from which the drone follows the show trajectory
         // horizontally, in meters. Zero means that the drone takes off to the
@@ -1012,6 +1043,35 @@ private:
     // Zero if no show data is loaded. Units are in millimeters.
     Vector3f _takeoff_position_mm;
 
+    // Height of the drone at rest with its motors off, above the EKF origin:
+    // the samples, and the average that the last preflight check took from
+    // them, NaN if there was none. The average is frozen while the motors run.
+    DroneShowRestHeight _rest_height;
+    float _rest_height_m;
+
+    // Result of the last pad height check
+    DroneShowPadHeightResult _pad_height_result;
+
+    // Last failure of the pad height check reported to the ground, and when
+    DroneShowPadHeightResult _last_reported_pad_height_result;
+    uint32_t _pad_height_reported_at_msec;
+
+    // Whether the present failure was reported; cleared when the check passes
+    bool _pad_height_failure_reported = false;
+
+    // Time between two reports of the same failure of the pad height check while
+    // waiting for the start in show mode. Outside of it, a failure is reported
+    // once, and again when it comes back but not sooner than this.
+    // The motors are to start 8 s before the takeoff and the drone gives up 2 s
+    // after it, so there is always a report in that time.
+    static constexpr uint32_t PAD_HEIGHT_REPORT_INTERVAL_MSEC = 10000;
+
+    // Height offset of a climb that follows the show from the pad. The climb
+    // starts with the next guided mode command after begin_climb_from_pad().
+    DroneShowClimb _climb;
+    bool _climb_start_pending;
+    float _climb_start_height_m;
+
     // Structure storing the details of a light signal requested by the user,
     // including its start time, duration, color, priority etc.
     struct {
@@ -1101,6 +1161,18 @@ private:
 
     // Reference to the waypoint navigation module so we can query the takeoff parameters
     const AC_WPNav* _wp_nav;
+
+    // Moves the height offset of the climb from the pad on to the given planned
+    // height above the EKF origin and show time
+    void _update_climb(float planned_height_m, float elapsed_sec);
+
+    // Returns how much higher than planned the drone stood on its pad. Zero
+    // without a common height reference, because the show then starts at the
+    // height of the drone.
+    float _get_pad_height_error_m() const;
+
+    // Converts an altitude above mean sea level to a height above the EKF origin
+    static bool _get_height_above_ekf_origin_m(int32_t amsl_mm, float& height_m);
 
     // Returns whether the RC switches are currently blocked
     bool _are_rc_switches_blocked();
@@ -1292,6 +1364,23 @@ private:
     // parameters.
     bool _is_at_takeoff_position_xy(float xy_threshold = 0.0f) const;
     
+    // Samples the height of the drone while its motors are off. This has to be
+    // called regularly from update()
+    void _sample_rest_height();
+
+    // Compares the height of the drone at rest with the expected height of its pad
+    void _update_pad_height_check();
+
+    // Returns whether the last pad height check allows a takeoff
+    bool _is_at_takeoff_height() const;
+
+    // Returns whether the drone stands with its motors off, in any mode, and is
+    // scheduled for a takeoff that is still ahead
+    bool _is_standing_by_for_takeoff();
+
+    // Tells the operator why the pad height check refuses the takeoff
+    void _report_wrong_pad_height();
+
     // Returns whether the drone is close enough to the given location. Distances
     // are checked separately in the XY plane and in the Z direction. Negative
     // or zero threshold means that the corresponding check is turned off.
@@ -1358,7 +1447,8 @@ private:
     // Checks for error conditions that we can detect on the drone such as not
     // being in the designated start position before takeoff. This has to be
     // called regularly, but it is rate-limited to 1 Hz
-    void _update_preflight_check_result(bool force = 0);
+    // report = false does not tell the operator about new failures yet
+    void _update_preflight_check_result(bool force = false, bool report = true);
 
     // Updates the state of the pyro device on the drone. This has to be called
     // regularly at 25 Hz. Takes care of turning off pyro channels after the

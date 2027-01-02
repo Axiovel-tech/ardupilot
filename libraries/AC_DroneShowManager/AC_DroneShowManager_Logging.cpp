@@ -58,6 +58,7 @@ void AC_DroneShowManager::write_show_reference_log_message(float time)
     int64_t show_time_us;
     Vector3f vel_cms, acc_cmss, actual_ned_m, origin_neu_m;
     Location origin;
+    float origin_remainder_cm;
 
     if (_get_gdmb_reference_at_seconds(time, ref)) {
         source = 1;
@@ -84,15 +85,8 @@ void AC_DroneShowManager::write_show_reference_log_message(float time)
         return;
     }
 
-    // Show origin relative to the EKF origin, as in convert_show_to_global_coordinate()
-    origin.zero();
-    origin.lat = _show_coordinate_system.origin_lat;
-    origin.lng = _show_coordinate_system.origin_lng;
-    if (_show_coordinate_system.origin_amsl_valid) {
-        origin.set_alt_cm(_show_coordinate_system.origin_amsl_mm / 10.0, Location::AltFrame::ABSOLUTE);
-    } else {
-        origin.set_alt_cm(0, Location::AltFrame::ABOVE_HOME);
-    }
+    // Show origin relative to the EKF origin
+    _show_coordinate_system.convert_show_to_global_coordinate({ 0, 0, 0 }, origin, &origin_remainder_cm);
     if (!origin.get_vector_from_origin_NEU_m(origin_neu_m)) {
         return;
     }
@@ -110,16 +104,56 @@ void AC_DroneShowManager::write_show_reference_log_message(float time)
         ),
         ref_n        : origin_neu_m.x + (c * show_pos_mm.x + s * show_pos_mm.y) / 1000.0f,
         ref_e        : origin_neu_m.y + (s * show_pos_mm.x - c * show_pos_mm.y) / 1000.0f,
-        ref_u        : origin_neu_m.z + show_pos_mm.z / 1000.0f,
+        ref_u        : origin_neu_m.z + origin_remainder_cm / 100.0f + show_pos_mm.z / 1000.0f + _climb.offset_m(),
         vel_n        : vel_cms.x / 100.0f,
         vel_e        : vel_cms.y / 100.0f,
-        vel_u        : vel_cms.z / 100.0f,
+        vel_u        : vel_cms.z / 100.0f + _climb.offset_rate_ms(),
         acc_n        : acc_cmss.x / 100.0f,
         acc_e        : acc_cmss.y / 100.0f,
-        acc_u        : acc_cmss.z / 100.0f,
+        acc_u        : acc_cmss.z / 100.0f + _climb.offset_accel_mss(),
         n            : actual_ned_m.x,
         e            : actual_ned_m.y,
         u            : -actual_ned_m.z,
+    };
+
+    AP::logger().WriteBlock(&pkt, sizeof(pkt));
+}
+
+// Write a log entry with the pad height that was checked before the takeoff
+void AC_DroneShowManager::write_pad_height_log_message() const
+{
+    float reference_m;
+    const float reference_amsl_m = _params.origin_amsl_mm * 0.001f;
+
+    if (!has_explicit_show_altitude_set_by_user() || !_get_height_above_ekf_origin_m(_params.origin_amsl_mm, reference_m)) {
+        return;
+    }
+
+    const struct log_ShowPadHeight pkt {
+        LOG_PACKET_HEADER_INIT(LOG_SHOW_PAD_HEIGHT_MSG),
+        time_us        : AP_HAL::micros64(),
+        rest_height    : reference_amsl_m + (_rest_height_m - reference_m),
+        reference      : reference_amsl_m,
+        planned_height : _takeoff_position_mm.z * 0.001f,
+        offset         : _params.pad_height_offset_m,
+        margin         : _params.max_z_placement_error_m,
+        result         : static_cast<uint8_t>(_pad_height_result),
+    };
+
+    AP::logger().WriteBlock(&pkt, sizeof(pkt));
+}
+
+// Write a log entry with the height offset of a climb from the pad
+void AC_DroneShowManager::write_show_climb_log_message(float planned_height_m, const GuidedModeCommand& command) const
+{
+    const struct log_ShowClimb pkt {
+        LOG_PACKET_HEADER_INIT(LOG_SHOW_CLIMB_MSG),
+        time_us     : AP_HAL::micros64(),
+        planned     : planned_height_m,
+        target      : command.pos.z * 0.01f,
+        target_rate : command.vel.z * 0.01f,
+        pad_offset  : _climb.pad_offset_m(),
+        rest_offset : _climb.rest_offset_m(),
     };
 
     AP::logger().WriteBlock(&pkt, sizeof(pkt));
